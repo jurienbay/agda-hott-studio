@@ -222,64 +222,77 @@ impl BufferState {
             )
     }
 
+    /// Extracts the Agda identifier under or immediately adjacent to the cursor.
     pub fn identifier_at_cursor(&self) -> Option<String> {
-        let total = self.rope.len_chars();
-        if total == 0 {
+        let idx = self.cursor_char.min(self.rope.len_chars());
+
+        let before_rev: Vec<char> = self
+            .rope
+            .chars_at(idx)
+            .reversed()
+            .take_while(|&c| Self::is_agda_ident_char(c))
+            .collect();
+
+        let after: String = self
+            .rope
+            .chars_at(idx)
+            .take_while(|&c| Self::is_agda_ident_char(c))
+            .collect();
+
+        if before_rev.is_empty() && after.is_empty() {
             return None;
         }
-        let mut idx = self.cursor_char.min(total);
-        if idx == total || !Self::is_agda_ident_char(self.rope.char(idx)) {
-            if idx > 0 && Self::is_agda_ident_char(self.rope.char(idx - 1)) {
-                idx -= 1;
-            } else {
-                return None;
-            }
+
+        let mut ident: String = before_rev.into_iter().rev().collect();
+        ident.push_str(&after);
+        Some(ident)
+    }
+
+    /// Returns the character offset of the previous word boundary before `pos`.
+    fn prev_word_boundary(&self, pos: usize) -> usize {
+        let mut iter = self.rope.chars_at(pos).reversed().peekable();
+        let mut step = 0usize;
+
+        while iter.next_if(|c| c.is_whitespace()).is_some() {
+            step += 1;
         }
-        let mut start = idx;
-        while start > 0 && Self::is_agda_ident_char(self.rope.char(start - 1)) {
-            start -= 1;
+        while iter.next_if(|&c| Self::is_agda_ident_char(c)).is_some() {
+            step += 1;
         }
-        let mut end = idx + 1;
-        while end < total && Self::is_agda_ident_char(self.rope.char(end)) {
-            end += 1;
+        if step == 0 && iter.next().is_some() {
+            step = 1;
         }
-        Some(self.rope.slice(start..end).to_string())
+
+        pos.saturating_sub(step)
+    }
+
+    /// Returns the character offset of the next word boundary after `pos`.
+    fn next_word_boundary(&self, pos: usize) -> usize {
+        let mut iter = self.rope.chars_at(pos).peekable();
+        let mut step = 0usize;
+
+        while iter.next_if(|&c| Self::is_agda_ident_char(c)).is_some() {
+            step += 1;
+        }
+        while iter.next_if(|c| c.is_whitespace()).is_some() {
+            step += 1;
+        }
+        if step == 0 && iter.next().is_some() {
+            step = 1;
+        }
+
+        (pos + step).min(self.rope.len_chars())
     }
 
     pub fn move_word_left(&mut self, extend: bool) {
-        if extend {
-            if self.selection_anchor.is_none() {
-                self.selection_anchor = Some(self.cursor_char);
-            }
-        } else {
-            self.selection_anchor = None;
-        }
-        while self.cursor_char > 0 && self.rope.char(self.cursor_char - 1).is_whitespace() {
-            self.cursor_char -= 1;
-        }
-        while self.cursor_char > 0 && Self::is_agda_ident_char(self.rope.char(self.cursor_char - 1))
-        {
-            self.cursor_char -= 1;
-        }
+        self.selection_anchor = extend.then(|| self.selection_anchor.unwrap_or(self.cursor_char));
+        self.cursor_char = self.prev_word_boundary(self.cursor_char);
         self.sync_preferred_col();
     }
 
     pub fn move_word_right(&mut self, extend: bool) {
-        if extend {
-            if self.selection_anchor.is_none() {
-                self.selection_anchor = Some(self.cursor_char);
-            }
-        } else {
-            self.selection_anchor = None;
-        }
-        let total = self.rope.len_chars();
-        while self.cursor_char < total && Self::is_agda_ident_char(self.rope.char(self.cursor_char))
-        {
-            self.cursor_char += 1;
-        }
-        while self.cursor_char < total && self.rope.char(self.cursor_char).is_whitespace() {
-            self.cursor_char += 1;
-        }
+        self.selection_anchor = extend.then(|| self.selection_anchor.unwrap_or(self.cursor_char));
+        self.cursor_char = self.next_word_boundary(self.cursor_char);
         self.sync_preferred_col();
     }
 
@@ -289,23 +302,13 @@ impl BufferState {
             return;
         }
         let end = self.cursor_char;
-        if end == 0 {
-            return;
+        let start = self.prev_word_boundary(end);
+        if start < end {
+            self.history.record(&self.rope, self.cursor_char);
+            self.replace_range(start, end, "");
+            self.cursor_char = start;
+            self.sync_preferred_col();
         }
-        let mut start = end;
-        while start > 0 && self.rope.char(start - 1).is_whitespace() {
-            start -= 1;
-        }
-        while start > 0 && Self::is_agda_ident_char(self.rope.char(start - 1)) {
-            start -= 1;
-        }
-        if start == end {
-            start -= 1;
-        }
-        self.history.record(&self.rope, self.cursor_char);
-        self.replace_range(start, end, "");
-        self.cursor_char = start;
-        self.sync_preferred_col();
     }
 
     pub fn toggle_comment(&mut self) {
