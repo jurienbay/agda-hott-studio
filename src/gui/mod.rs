@@ -13,7 +13,16 @@ use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
 fn load_math_fonts(ctx: &egui::Context) {
+    let home = std::env::var("HOME").unwrap_or_default();
     let candidates = [
+        // Primary preferred font: Iosevka (Linux & macOS system + user font dirs)
+        "/usr/share/fonts/iosevka/Iosevka-Regular.ttf",
+        "/usr/share/fonts/TTF/Iosevka-Regular.ttf",
+        "/usr/share/fonts/truetype/iosevka/Iosevka-Regular.ttf",
+        "/Library/Fonts/Iosevka-Regular.ttf",
+        &format!("{}/.local/share/fonts/Iosevka-Regular.ttf", home),
+        &format!("{}/Library/Fonts/Iosevka-Regular.ttf", home),
+        // Math & Unicode glyph fallbacks
         "/usr/share/fonts/juliamono/JuliaMono-Regular.ttf",
         "/usr/share/fonts/TTF/JuliaMono-Regular.ttf",
         "/usr/share/fonts/dejavu-sans-mono-fonts/DejaVuSansMono.ttf",
@@ -23,17 +32,27 @@ fn load_math_fonts(ctx: &egui::Context) {
     ];
 
     let mut fonts = egui::FontDefinitions::default();
+    let mut loaded_names = Vec::new();
+
     for (idx, path) in candidates.iter().enumerate() {
         if let Ok(bytes) = std::fs::read(path) {
             let name = format!("math_fallback_{}", idx);
             fonts
                 .font_data
                 .insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
-            if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
-                family.push(name.clone());
+            loaded_names.push(name);
+        }
+    }
+
+    if !loaded_names.is_empty() {
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+            for name in loaded_names.iter().rev() {
+                family.insert(0, name.clone());
             }
-            if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-                family.push(name);
+        }
+        if let Some(family) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            for name in &loaded_names {
+                family.push(name.clone());
             }
         }
     }
