@@ -77,11 +77,10 @@ impl AgdaClient {
                 if clean.is_empty() {
                     continue;
                 }
-                if let Ok(val) = serde_json::from_str::<Value>(clean) {
-                    if let Some(ev) = parse_agda_json(&val) {
+                if let Ok(val) = serde_json::from_str::<Value>(clean)
+                    && let Some(ev) = parse_agda_json(&val) {
                         let _ = tx.send(ev);
                     }
-                }
             }
             let _ = tx.send(AgdaEvent::ProcessExited(
                 "Agda process exited. Press Ctrl+L to reload.".into(),

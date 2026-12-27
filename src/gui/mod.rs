@@ -317,11 +317,9 @@ impl eframe::App for AgdaGuiApp {
             && self.app.outline.is_none()
             && self.app.switcher.is_none()
             && self.app.prompt.is_none()
-        {
-            if let Some(action) = ctx.input_mut(|i| self.app.keys.consume_egui(i)) {
+            && let Some(action) = ctx.input_mut(|i| self.app.keys.consume_egui(i)) {
                 self.execute_action(&ctx, action);
             }
-        }
 
         // Top Toolbar: Buffer Tabs + Interactive Agda Proof Tactics
         egui::Panel::top("toolbar").show(ui, |ui| {

@@ -24,11 +24,10 @@ pub struct BufferState {
 impl BufferState {
     pub fn open(file_path: PathBuf) -> Result<Self> {
         if !file_path.exists() {
-            if let Some(parent) = file_path.parent() {
-                if !parent.as_os_str().is_empty() {
+            if let Some(parent) = file_path.parent()
+                && !parent.as_os_str().is_empty() {
                     fs::create_dir_all(parent)?;
                 }
-            }
             let mod_name = module_name_from_path(&file_path);
             let template = format!(
                 "{{-# OPTIONS --cubical --guardedness #-}}\nmodule {} where\n\nopen import Cubical.Foundations.Prelude\n",

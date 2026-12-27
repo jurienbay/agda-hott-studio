@@ -22,11 +22,10 @@ impl History {
     }
 
     pub fn record(&mut self, rope: &Rope, cursor_char: usize) {
-        if let Some(last) = self.undo_stack.last() {
-            if last.rope == *rope {
+        if let Some(last) = self.undo_stack.last()
+            && last.rope == *rope {
                 return;
             }
-        }
         if self.undo_stack.len() >= self.max_entries {
             self.undo_stack.remove(0);
         }

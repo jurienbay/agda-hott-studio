@@ -381,8 +381,7 @@ pub async fn handle_key_event(
     if app.sketchpad.open
         && !app.sketchpad.candidates.is_empty()
         && key.modifiers == KeyModifiers::NONE
-    {
-        if let KeyCode::Char(c @ '1'..='4') = key.code {
+        && let KeyCode::Char(c @ '1'..='4') = key.code {
             let idx = (c as usize) - ('1' as usize);
             if let Some(sym) = app.sketchpad.pick_candidate(idx) {
                 app.buffers.active_mut().insert_text(sym);
@@ -390,7 +389,6 @@ pub async fn handle_key_event(
                 return Ok(false);
             }
         }
-    }
 
     // 5. Configured TOML Keybindings
     if let Some(action) = app.keys.resolve(&key) {

@@ -46,7 +46,7 @@ impl<T> Picker<T> {
                     .map(|score| (score, item))
             })
             .collect();
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
+        scored.sort_by_key(|a| std::cmp::Reverse(a.0));
         scored.into_iter().map(|(_, item)| item).collect()
     }
 

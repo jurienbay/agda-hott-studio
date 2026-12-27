@@ -379,8 +379,8 @@ fn style_line_window(
     }
 
     // 2. Active selection highlight
-    if let Some((sel_s, sel_e)) = buf.selection_range() {
-        if sel_e > line_start && sel_s < line_end {
+    if let Some((sel_s, sel_e)) = buf.selection_range()
+        && sel_e > line_start && sel_s < line_end {
             let s = sel_s.saturating_sub(line_start);
             let e = (sel_e - line_start).min(len);
             let sel_style = Style::default()
@@ -389,7 +389,6 @@ fn style_line_window(
                 .add_modifier(Modifier::BOLD);
             styles[s..e].fill(sel_style);
         }
-    }
 
     // 3. `{! !}` goal highlight
     let active_goal = Style::default()

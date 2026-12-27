@@ -47,11 +47,10 @@ pub fn resolve_switcher_target(switcher: &FileSwitcher) -> Option<PathBuf> {
         if p.extension().is_none() {
             p.set_extension("agda");
         }
-        if let Some(selected) = switcher.selected() {
-            if selected.path == p || selected.path.to_string_lossy().contains(typed) {
+        if let Some(selected) = switcher.selected()
+            && (selected.path == p || selected.path.to_string_lossy().contains(typed)) {
                 return Some(selected.path.clone());
             }
-        }
         return Some(p);
     }
     switcher.selected().map(|e| e.path.clone())

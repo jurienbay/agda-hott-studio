@@ -47,11 +47,9 @@ pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option
             if let egui::Event::Touch {
                 force: Some(f), ..
             } = ev
-            {
-                if *f > 0.0 {
+                && *f > 0.0 {
                     pad.last_pressure = f.clamp(0.15, 1.0);
                 }
-            }
         }
     });
 
@@ -87,13 +85,12 @@ pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option
     }
 
     if response.dragged() {
-        if let Some(pos) = response.interact_pointer_pos() {
-            if rect.contains(pos) {
+        if let Some(pos) = response.interact_pointer_pos()
+            && rect.contains(pos) {
                 let nx = (pos.x - rect.left()) / rect.width().max(1.0);
                 let ny = (pos.y - rect.top()) / rect.height().max(1.0);
                 pad.push_point(nx, ny, pad.last_pressure);
             }
-        }
     } else if response.drag_stopped() {
         pad.finish_stroke();
     }

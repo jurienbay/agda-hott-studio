@@ -165,12 +165,11 @@ impl App {
             self.status_msg = "Select text with Shift+Arrows before cutting.".into();
             return;
         };
-        if let Some(ref mut cb) = self.clipboard {
-            if let Err(e) = cb.set_text(text.clone()) {
+        if let Some(ref mut cb) = self.clipboard
+            && let Err(e) = cb.set_text(text.clone()) {
                 self.status_msg = format!("Clipboard cut error: {}", e);
                 return;
             }
-        }
         self.buffers.active_mut().delete_backward();
         self.status_msg = format!("Cut {} chars ✓", text.chars().count());
     }
