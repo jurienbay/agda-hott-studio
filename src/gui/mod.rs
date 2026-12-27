@@ -185,7 +185,9 @@ impl AgdaGuiApp {
         if let Ok(opened) = self.app.buffers.open_or_switch(path) {
             let _ = self.agda.set_file(&opened);
             self.app.all_goals_summary.clear();
-            self.app.goal_display = format!("Loading {}...", opened.display());
+            let loading = format!("Loading {}...", opened.display());
+            self.app.goal_display = loading.clone();
+            self.app.goal_display_gui = loading;
             self.sync_from_rope();
             let _ = self.rt.block_on(self.agda.load());
         }
@@ -276,7 +278,9 @@ impl AgdaGuiApp {
                 AppEffect::SwitchFile(path) => {
                     let _ = self.agda.set_file(&path);
                     self.app.all_goals_summary.clear();
-                    self.app.goal_display = format!("Loading {}...", path.display());
+                    let loading = format!("Loading {}...", path.display());
+                    self.app.goal_display = loading.clone();
+                    self.app.goal_display_gui = loading;
                     self.sync_from_rope();
                     let _ = self.rt.block_on(self.agda.load());
                 }
@@ -403,12 +407,17 @@ impl eframe::App for AgdaGuiApp {
             .show(ui, |ui| {
                 let half_h = ui.available_height() * 0.6;
                 ui.heading("Goal & Cubical Boundaries");
+                if let Some(ref sq) = self.app.active_square {
+                    let goal_id = self.app.buffers.active().goals.active_goal_id;
+                    draw_cubical_square_gui(ui, sq, goal_id);
+                    ui.add_space(4.0);
+                }
                 egui::ScrollArea::vertical()
                     .id_salt("goal_scroll")
                     .max_height(half_h)
                     .show(ui, |ui| {
                         ui.add(
-                            egui::TextEdit::multiline(&mut self.app.goal_display.as_str())
+                            egui::TextEdit::multiline(&mut self.app.goal_display_gui.as_str())
                                 .font(mono_font.clone())
                                 .desired_width(f32::INFINITY),
                         );
@@ -479,7 +488,9 @@ impl eframe::App for AgdaGuiApp {
                         } else if buf.goals.active_goal_id.is_none()
                             && !self.app.all_goals_summary.is_empty()
                         {
+                            self.app.active_square = None;
                             self.app.goal_display = self.app.all_goals_summary.clone();
+                            self.app.goal_display_gui = self.app.all_goals_summary.clone();
                         }
                     }
                 }
@@ -513,4 +524,152 @@ impl eframe::App for AgdaGuiApp {
 
         ctx.request_repaint_after(std::time::Duration::from_millis(50));
     }
+}
+
+fn draw_cubical_square_gui(
+    ui: &mut egui::Ui,
+    sq: &crate::cubical::CubicalSquare,
+    goal_id: Option<usize>,
+) {
+    use egui::{Align2, Color32, FontId, Pos2, Sense, Stroke, Vec2};
+
+    let desired_size = Vec2::new(ui.available_width(), 175.0);
+    let (rect, _) = ui.allocate_exact_size(desired_size, Sense::hover());
+    let painter = ui.painter_at(rect);
+
+    painter.rect_filled(rect, 8.0, Color32::from_rgb(18, 22, 30));
+    painter.rect_stroke(
+        rect,
+        8.0,
+        Stroke::new(1.0, Color32::from_rgb(42, 51, 70)),
+        egui::StrokeKind::Inside,
+    );
+
+    let center = rect.center();
+    let half_w = (rect.width() * 0.22).clamp(48.0, 95.0);
+    let half_h = 44.0;
+
+    let bl = Pos2::new(center.x - half_w, center.y + half_h);
+    let br = Pos2::new(center.x + half_w, center.y + half_h);
+    let tl = Pos2::new(center.x - half_w, center.y - half_h);
+    let tr = Pos2::new(center.x + half_w, center.y - half_h);
+
+    let solid_stroke = Stroke::new(2.2, Color32::from_rgb(137, 220, 235));
+    let open_stroke = Stroke::new(2.0, Color32::from_rgb(243, 139, 168));
+    let mono_small = FontId::monospace(11.5);
+    let mono_bold = FontId::monospace(12.5);
+
+    let draw_edge = |p0: Pos2, p1: Pos2, present: bool| {
+        if present {
+            painter.line_segment([p0, p1], solid_stroke);
+            let mid = Pos2::new(0.5 * (p0.x + p1.x), 0.5 * (p0.y + p1.y));
+            let dir = (p1 - p0).normalized();
+            let perp = Vec2::new(-dir.y, dir.x);
+            let tip = mid + dir * 5.0;
+            let wing1 = mid - dir * 4.0 + perp * 4.0;
+            let wing2 = mid - dir * 4.0 - perp * 4.0;
+            painter.line_segment([wing1, tip], solid_stroke);
+            painter.line_segment([wing2, tip], solid_stroke);
+        } else {
+            let steps = 8;
+            for s in (0..steps).step_by(2) {
+                let t0 = s as f32 / steps as f32;
+                let t1 = (s + 1) as f32 / steps as f32;
+                painter.line_segment([p0.lerp(p1, t0), p0.lerp(p1, t1)], open_stroke);
+            }
+        }
+    };
+
+    draw_edge(bl, br, sq.bottom.is_some());
+    draw_edge(tl, tr, sq.top.is_some());
+    draw_edge(bl, tl, sq.left.is_some());
+    draw_edge(br, tr, sq.right.is_some());
+
+    for corner in [bl, br, tl, tr] {
+        painter.circle_filled(corner, 4.0, Color32::from_rgb(249, 226, 175));
+    }
+
+    let hole_text = match goal_id {
+        Some(id) => format!("?{}({}, {})", id, sq.axis_x, sq.axis_y),
+        None => format!("filler({}, {})", sq.axis_x, sq.axis_y),
+    };
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        hole_text,
+        mono_bold,
+        Color32::from_rgb(166, 227, 161),
+    );
+
+    let (top_txt, top_col) = match &sq.top {
+        Some(e) => (
+            format!("{} = i1 ↦ {}", sq.axis_y, e),
+            Color32::from_rgb(205, 214, 244),
+        ),
+        None => (
+            format!("{} = i1 ↦ [OPEN LID]", sq.axis_y),
+            Color32::from_rgb(243, 139, 168),
+        ),
+    };
+    painter.text(
+        Pos2::new(center.x, tl.y - 12.0),
+        Align2::CENTER_BOTTOM,
+        top_txt,
+        mono_small.clone(),
+        top_col,
+    );
+
+    let (bot_txt, bot_col) = match &sq.bottom {
+        Some(e) => (
+            format!("{} = i0 ↦ {}", sq.axis_y, e),
+            Color32::from_rgb(205, 214, 244),
+        ),
+        None => (
+            format!("{} = i0 ↦ [OPEN LID]", sq.axis_y),
+            Color32::from_rgb(243, 139, 168),
+        ),
+    };
+    painter.text(
+        Pos2::new(center.x, bl.y + 12.0),
+        Align2::CENTER_TOP,
+        bot_txt,
+        mono_small.clone(),
+        bot_col,
+    );
+
+    let (left_txt, left_col) = match &sq.left {
+        Some(e) => (
+            format!("{} = i0\n↦ {}", sq.axis_x, e),
+            Color32::from_rgb(137, 180, 250),
+        ),
+        None => (
+            format!("{} = i0\n[OPEN]", sq.axis_x),
+            Color32::from_rgb(243, 139, 168),
+        ),
+    };
+    painter.text(
+        Pos2::new(tl.x - 10.0, center.y),
+        Align2::RIGHT_CENTER,
+        left_txt,
+        mono_small.clone(),
+        left_col,
+    );
+
+    let (right_txt, right_col) = match &sq.right {
+        Some(e) => (
+            format!("{} = i1\n↦ {}", sq.axis_x, e),
+            Color32::from_rgb(137, 180, 250),
+        ),
+        None => (
+            format!("{} = i1\n[OPEN]", sq.axis_x),
+            Color32::from_rgb(243, 139, 168),
+        ),
+    };
+    painter.text(
+        Pos2::new(tr.x + 10.0, center.y),
+        Align2::LEFT_CENTER,
+        right_txt,
+        mono_small,
+        right_col,
+    );
 }

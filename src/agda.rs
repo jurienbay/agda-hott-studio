@@ -311,12 +311,29 @@ fn parse_agda_json(val: &Value) -> Option<AgdaEvent> {
                         })
                         .unwrap_or_default();
 
-                    let boundaries = goal_info
+                    let goal_obj = info.get("goalInfo").unwrap_or(info);
+                    let boundaries = goal_obj
                         .get("boundary")
+                        .or_else(|| info.get("boundary"))
                         .and_then(|v| v.as_array())
                         .map(|arr| {
                             arr.iter()
-                                .filter_map(|b| b.as_str().map(String::from))
+                                .filter_map(|b| {
+                                    if let Some(s) = b.as_str() {
+                                        Some(s.to_string())
+                                    } else if let (Some(lhs), Some(rhs)) = (
+                                        b.get("lhs").and_then(|v| v.as_str()),
+                                        b.get("rhs").and_then(|v| v.as_str()),
+                                    ) {
+                                        Some(format!("{} → {}", lhs, rhs))
+                                    } else {
+                                        b.get("constraint")
+                                            .or_else(|| b.get("expr"))
+                                            .or_else(|| b.get("name"))
+                                            .and_then(|s| s.as_str())
+                                            .map(String::from)
+                                    }
+                                })
                                 .collect()
                         })
                         .unwrap_or_default();

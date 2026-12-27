@@ -80,11 +80,13 @@ pub struct App {
     pub show_about: bool,
     pub all_goals_summary: String,
     pub goal_display: String,
+    pub goal_display_gui: String,
     pub scratch_display: String,
     pub status_msg: String,
     pub quit_armed: bool,
     pub last_helper_sig: Option<String>,
     pub sketchpad: crate::sketchpad::PenSketchpad,
+    pub active_square: Option<crate::cubical::CubicalSquare>,
 }
 
 impl App {
@@ -108,12 +110,14 @@ impl App {
             show_about: false,
             all_goals_summary: String::new(),
             goal_display: "Press Load (default Ctrl+L) to typecheck & load goals.".into(),
+            goal_display_gui: "Press Load (default Ctrl+L) to typecheck & load goals.".into(),
             scratch_display:
                 "Press F1 for keybinding cheat-sheet | Shift+F1 for About & License".into(),
             status_msg,
             quit_armed: false,
             last_helper_sig: None,
             sketchpad: PenSketchpad::new(),
+            active_square: None,
         })
     }
 
@@ -270,8 +274,10 @@ impl App {
                 if let Some(id) = buf.goals.update_cursor(buf.cursor_char) {
                     return Some(AgdaFollowUp::InspectGoal(id));
                 }
+                self.active_square = None;
                 if !self.all_goals_summary.is_empty() {
                     self.goal_display = self.all_goals_summary.clone();
+                    self.goal_display_gui = self.all_goals_summary.clone();
                     self.goal_scroll = 0;
                 }
             }
@@ -299,22 +305,45 @@ impl App {
                 context,
                 boundaries,
             } => {
-                let header = match self.buffers.active().goals.active_goal_id {
+                let goal_id = self.buffers.active().goals.active_goal_id;
+                let header = match goal_id {
                     Some(id) => format!("Goal ?{}: {}", id, goal_type),
                     None => format!("Goal: {}", goal_type),
                 };
-                let mut out = format!("{}\n────────────────────────\n", header);
-                if !boundaries.is_empty() {
-                    out.push_str("Cubical Boundaries:\n");
-                    for b in boundaries {
-                        out.push_str(&format!("  ⊢ {}\n", b));
-                    }
-                    out.push_str("────────────────────────\n");
-                }
+                self.active_square = crate::cubical::CubicalSquare::from_boundaries(&boundaries);
+
+                let mut ctx_lines = String::new();
                 for c in context {
-                    out.push_str(&format!("{}\n", c));
+                    ctx_lines.push_str(&format!("{}\n", c));
                 }
-                self.goal_display = out;
+
+                // TUI text (includes ASCII box diagram)
+                let mut tui_out = format!("{}\n────────────────────────\n", header);
+                if let Some(ref sq) = self.active_square {
+                    tui_out.push_str(&sq.render_ascii(goal_id));
+                    tui_out.push_str("────────────────────────\n");
+                } else if !boundaries.is_empty() {
+                    tui_out.push_str("Cubical Boundaries:\n");
+                    for b in &boundaries {
+                        tui_out.push_str(&format!("  ⊢ {}\n", b));
+                    }
+                    tui_out.push_str("────────────────────────\n");
+                }
+                tui_out.push_str(&ctx_lines);
+
+                // GUI text (vector square renders above this, so keep text clean)
+                let mut gui_out = format!("{}\n────────────────────────\n", header);
+                if self.active_square.is_none() && !boundaries.is_empty() {
+                    gui_out.push_str("Cubical Boundaries:\n");
+                    for b in &boundaries {
+                        gui_out.push_str(&format!("  ⊢ {}\n", b));
+                    }
+                    gui_out.push_str("────────────────────────\n");
+                }
+                gui_out.push_str(&ctx_lines);
+
+                self.goal_display = tui_out;
+                self.goal_display_gui = gui_out;
                 self.goal_scroll = 0;
             }
             AgdaEvent::AllGoals(goals) => {
@@ -322,7 +351,9 @@ impl App {
                     format!("Open Goals ({} to jump):\n{}", self.keys.next_goal, goals);
                 if self.buffers.active().goals.active_goal_id.is_none() {
                     self.goal_display = self.all_goals_summary.clone();
+                    self.goal_display_gui = self.all_goals_summary.clone();
                     self.goal_scroll = 0;
+                    self.active_square = None;
                 }
             }
             AgdaEvent::NormalForm(expr) => {

@@ -2,6 +2,7 @@ mod agda;
 mod app;
 mod buffer;
 mod config;
+mod cubical;
 mod goals;
 mod gui;
 mod highlight;
