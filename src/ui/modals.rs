@@ -360,7 +360,7 @@ pub fn draw_about_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
         .unwrap_or("Edward <nobody@example.com>");
     let license = option_env!("CARGO_PKG_LICENSE")
         .filter(|s| !s.is_empty())
-        .unwrap_or("MIT");
+        .unwrap_or("AGPL");
 
     let label_style = Style::default()
         .fg(Color::Yellow)
@@ -411,7 +411,7 @@ pub fn draw_about_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
             dim_style,
         )),
         Line::from(Span::styled(
-            "  Released under the MIT License.",
+            "  Released under the AGPL License.",
             dim_style,
         )),
     ];

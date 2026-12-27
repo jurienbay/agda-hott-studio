@@ -231,7 +231,7 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiM
                     ui.label(
                         option_env!("CARGO_PKG_LICENSE")
                             .filter(|s| !s.is_empty())
-                            .unwrap_or("MIT"),
+                            .unwrap_or("AGPL"),
                     );
                     ui.end_row();
 
@@ -249,7 +249,7 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiM
                 });
 
                 ui.separator();
-                ui.small("Copyright (c) 2026 Agda HoTT Studio Contributors — Released under the MIT License.");
+                ui.small("Copyright (c) 2026 Agda HoTT Studio Contributors — Released under the AGPL License.");
             });
         if !open {
             app.show_about = false;
