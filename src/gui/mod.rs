@@ -82,20 +82,17 @@ pub fn run_gui(file_path: PathBuf) -> Result<()> {
         Ok::<_, anyhow::Error>((app, agda, rx))
     })?;
 
+    let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut create_new) = wgpu_options.wgpu_setup {
+        create_new.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
+    }
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1320.0, 840.0])
             .with_title("Agda HoTT Studio"),
         renderer: eframe::Renderer::Wgpu,
-        wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
-            wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
-                eframe::egui_wgpu::WgpuSetupCreateNew {
-                    power_preference: eframe::wgpu::PowerPreference::HighPerformance,
-                    ..Default::default()
-                },
-            ),
-            ..Default::default()
-        },
+        wgpu_options,
         ..Default::default()
     };
 
@@ -489,7 +486,8 @@ impl AgdaGuiApp {
 }
 
 impl eframe::App for AgdaGuiApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         self.drain_agda_events();
 
         if self.synced_buf_idx != self.app.buffers.active_idx {
@@ -497,7 +495,7 @@ impl eframe::App for AgdaGuiApp {
         }
 
         // 1. Intercept `\` Unicode sequences prior to TextEdit processing
-        self.intercept_unicode_events(ctx);
+        self.intercept_unicode_events(&ctx);
 
         // 2. Consume configured TOML keybindings when no text-input modal is active
         if !self.app.unicode.is_active()
@@ -506,12 +504,12 @@ impl eframe::App for AgdaGuiApp {
             && self.app.prompt.is_none()
         {
             if let Some(action) = ctx.input_mut(|i| self.app.keys.consume_egui(i)) {
-                self.execute_action(ctx, action);
+                self.execute_action(&ctx, action);
             }
         }
 
         // Top Toolbar: Buffer Tabs + Interactive Agda Proof Tactics
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
+        egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let tab_count = self.app.buffers.buffers.len();
                 for idx in 0..tab_count {
@@ -529,37 +527,37 @@ impl eframe::App for AgdaGuiApp {
                 ui.separator();
 
                 if ui.button(format!("▶ Load ({})", self.app.keys.load)).clicked() {
-                    self.execute_action(ctx, EditorAction::Load);
+                    self.execute_action(&ctx, EditorAction::Load);
                 }
                 if ui.button(format!("➕ Hole ({})", self.app.keys.insert_hole)).clicked() {
-                    self.execute_action(ctx, EditorAction::InsertHole);
+                    self.execute_action(&ctx, EditorAction::InsertHole);
                 }
                 if ui.button(format!("✨ Auto ({})", self.app.keys.auto_proof)).clicked() {
-                    self.execute_action(ctx, EditorAction::AutoProof);
+                    self.execute_action(&ctx, EditorAction::AutoProof);
                 }
                 if ui.button(format!("🔨 Refine ({})", self.app.keys.refine)).clicked() {
-                    self.execute_action(ctx, EditorAction::Refine);
+                    self.execute_action(&ctx, EditorAction::Refine);
                 }
                 if ui.button(format!("✂ Split ({})", self.app.keys.case_split)).clicked() {
-                    self.execute_action(ctx, EditorAction::CaseSplit);
+                    self.execute_action(&ctx, EditorAction::CaseSplit);
                 }
                 if ui.button(format!("📑 Outline ({})", self.app.keys.open_outline)).clicked() {
-                    self.execute_action(ctx, EditorAction::OpenOutline);
+                    self.execute_action(&ctx, EditorAction::OpenOutline);
                 }
                 if ui.button(format!("📂 Files ({})", self.app.keys.open_switcher)).clicked() {
-                    self.execute_action(ctx, EditorAction::OpenSwitcher);
+                    self.execute_action(&ctx, EditorAction::OpenSwitcher);
                 }
                 if ui.button(format!("❓ Help ({})", self.app.keys.help)).clicked() {
-                    self.execute_action(ctx, EditorAction::Help);
+                    self.execute_action(&ctx, EditorAction::Help);
                 }
                 if ui.button(format!("ℹ About ({})", self.app.keys.about)).clicked() {
-                    self.execute_action(ctx, EditorAction::About);
+                    self.execute_action(&ctx, EditorAction::About);
                 }
             });
         });
 
         // Bottom Status Bar
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+        egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 let (line, col) = self.app.buffers.active().cursor_line_col();
                 let status = match self.app.unicode.active_seq() {
@@ -573,10 +571,13 @@ impl eframe::App for AgdaGuiApp {
         });
 
         // Right Split Panel: Goal & Cubical Boundaries + Normalizer/Errors
-        egui::SidePanel::right("agda_panes")
-            .default_width(470.0)
+        let font_size = self.app.keys.font_size.clamp(10.0, 36.0);
+        let mono_font = egui::FontId::monospace(font_size);
+
+        egui::Panel::right("agda_panes")
+            .default_size(470.0)
             .resizable(true)
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 let half_h = ui.available_height() * 0.6;
                 ui.heading("Goal & Cubical Boundaries");
                 egui::ScrollArea::vertical()
@@ -585,7 +586,7 @@ impl eframe::App for AgdaGuiApp {
                     .show(ui, |ui| {
                         ui.add(
                             egui::TextEdit::multiline(&mut self.app.goal_display.as_str())
-                                .font(egui::TextStyle::Monospace)
+                                .font(mono_font.clone())
                                 .desired_width(f32::INFINITY),
                         );
                     });
@@ -597,28 +598,30 @@ impl eframe::App for AgdaGuiApp {
                     .show(ui, |ui| {
                         ui.add(
                             egui::TextEdit::multiline(&mut self.app.scratch_display.as_str())
-                                .font(egui::TextStyle::Monospace)
+                                .font(mono_font)
                                 .desired_width(f32::INFINITY),
                         );
                     });
             });
 
         // Central Syntax-Highlighted Code Editor Pane
-        egui::CentralPanel::default().show(ctx, |ui| {
-            let base_job =
-                syntax::build_highlighted_job(&self.editor_text, self.app.buffers.active(), 15.0);
+        egui::CentralPanel::default().show(ui, |ui| {
+            let base_job = syntax::build_highlighted_job(
+                &self.editor_text,
+                self.app.buffers.active(),
+                font_size,
+            );
 
             egui::ScrollArea::both().show(ui, |ui| {
-                let editor_id = egui::Id::new("agda_main_editor");
-                let mut layouter = |ui: &egui::Ui, _text: &str, wrap_width: f32| {
+                let mut layouter = |ui: &egui::Ui, _buf: &dyn egui::TextBuffer, wrap_width: f32| {
                     let mut job = base_job.clone();
                     job.wrap.max_width = wrap_width;
-                    ui.fonts(|f| f.layout_job(job))
+                    ui.fonts_mut(|f| f.layout_job(job))
                 };
 
                 let mut output = egui::TextEdit::multiline(&mut self.editor_text)
-                    .id(editor_id)
-                    .font(egui::TextStyle::Monospace)
+                    .id_salt("agda_main_editor")
+                    .font(egui::FontId::monospace(font_size))
                     .code_editor()
                     .layouter(&mut layouter)
                     .desired_width(f32::INFINITY)
@@ -628,7 +631,7 @@ impl eframe::App for AgdaGuiApp {
                 if let Some(target_char) = self.pending_cursor.take() {
                     let ccursor = CCursor::new(target_char.min(self.editor_text.chars().count()));
                     output.state.cursor.set_char_range(Some(CCursorRange::one(ccursor)));
-                    output.state.store(ctx, editor_id);
+                    output.state.store(&ctx, output.response.id);
                     output.response.request_focus();
                 }
 
@@ -637,7 +640,7 @@ impl eframe::App for AgdaGuiApp {
                 }
 
                 if let Some(cursor_range) = output.cursor_range {
-                    let char_idx = cursor_range.primary.ccursor.index;
+                    let char_idx: usize = cursor_range.primary.index.into();
                     let buf = self.app.buffers.active_mut();
                     if buf.cursor_char != char_idx {
                         buf.cursor_char = char_idx.min(buf.rope.len_chars());
@@ -654,7 +657,7 @@ impl eframe::App for AgdaGuiApp {
         });
 
         // Delegate all GUI modals & popups to `gui::modals`
-        let outcome = modals::render_modals(ctx, &mut self.app, &self.gpu_info);
+        let outcome = modals::render_modals(&ctx, &mut self.app, &self.gpu_info);
         if let Some(sym) = outcome.insert_unicode {
             self.insert_unicode_resolved(&sym);
         }

@@ -73,6 +73,7 @@ pub struct KeyBindings {
     pub scroll_goal_up: String,
     pub scroll_goal_down: String,
     pub next_goal: String,
+    pub font_size: f32,
 }
 
 impl Default for KeyBindings {
@@ -109,6 +110,7 @@ impl Default for KeyBindings {
             scroll_goal_up: "Alt+Up".into(),
             scroll_goal_down: "Alt+Down".into(),
             next_goal: "Tab".into(),
+            font_size: 15.0,
         }
     }
 }

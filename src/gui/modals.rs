@@ -24,7 +24,7 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiM
         let selected = app.unicode.selected_index();
         let mut clicked_sym = None;
 
-        egui::Area::new(egui::Id::new("unicode_popup"))
+        egui::Area::new(egui::Id::unique("unicode_popup"))
             .anchor(egui::Align2::LEFT_BOTTOM, [16.0, -32.0])
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
