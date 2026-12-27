@@ -109,7 +109,7 @@ pub fn run_gui(file_path: PathBuf) -> Result<()> {
                 rx,
                 gpu_info,
                 editor_text: String::new(),
-                synced_buf_idx: usize::MAX,
+                synced_buf_id: usize::MAX,
                 pending_cursor: None,
             }))
         }),
@@ -124,7 +124,7 @@ struct AgdaGuiApp {
     rx: mpsc::UnboundedReceiver<AgdaEvent>,
     gpu_info: String,
     editor_text: String,
-    synced_buf_idx: usize,
+    synced_buf_id: usize,
     pending_cursor: Option<usize>,
 }
 
@@ -132,7 +132,7 @@ impl AgdaGuiApp {
     fn sync_from_rope(&mut self) {
         let buf = self.app.buffers.active();
         self.editor_text = buf.rope.to_string();
-        self.synced_buf_idx = self.app.buffers.active_idx;
+        self.synced_buf_id = self.app.buffers.active_id();
         self.pending_cursor = Some(buf.cursor_char);
     }
 
@@ -305,7 +305,7 @@ impl eframe::App for AgdaGuiApp {
         let ctx = ui.ctx().clone();
         self.drain_agda_events();
 
-        if self.synced_buf_idx != self.app.buffers.active_idx {
+        if self.synced_buf_id != self.app.buffers.active_id() {
             self.sync_from_rope();
         }
 
@@ -326,14 +326,15 @@ impl eframe::App for AgdaGuiApp {
         // Top Toolbar: Buffer Tabs + Interactive Agda Proof Tactics
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                let tab_count = self.app.buffers.buffers.len();
-                for idx in 0..tab_count {
-                    let (name, dirty, path) = {
-                        let b = &self.app.buffers.buffers[idx];
-                        (b.display_name(), b.dirty, b.file_path.clone())
-                    };
+                let tabs: Vec<(String, bool, bool, PathBuf)> = self
+                    .app
+                    .buffers
+                    .iter_tabs()
+                    .map(|(b, is_active)| (b.display_name(), b.dirty, is_active, b.file_path.clone()))
+                    .collect();
+
+                for (name, dirty, selected, path) in tabs {
                     let label = if dirty { format!("{}*", name) } else { name };
-                    let selected = idx == self.app.buffers.active_idx;
                     if ui.selectable_label(selected, label).clicked() && !selected {
                         self.switch_to(path);
                     }

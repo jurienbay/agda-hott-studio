@@ -502,63 +502,142 @@ impl BufferState {
     }
 }
 
+/// Zipper-backed buffer manager guaranteeing an active buffer without raw index lookups.
 pub struct BufferManager {
-    pub buffers: Vec<BufferState>,
-    pub active_idx: usize,
+    left: Vec<BufferState>,
+    active: BufferState,
+    right: Vec<BufferState>,
+    next_id: usize,
+    active_id: usize,
 }
 
 impl BufferManager {
     pub fn new(initial: BufferState) -> Self {
         Self {
-            buffers: vec![initial],
-            active_idx: 0,
+            left: Vec::new(),
+            active: initial,
+            right: Vec::new(),
+            next_id: 1,
+            active_id: 0,
         }
     }
 
     pub fn active(&self) -> &BufferState {
-        &self.buffers[self.active_idx]
+        &self.active
     }
 
     pub fn active_mut(&mut self) -> &mut BufferState {
-        &mut self.buffers[self.active_idx]
+        &mut self.active
+    }
+
+    pub fn active_id(&self) -> usize {
+        self.active_id
+    }
+
+    pub fn iter_tabs(&self) -> impl Iterator<Item = (&BufferState, bool)> {
+        self.left
+            .iter()
+            .map(|b| (b, false))
+            .chain(std::iter::once((&self.active, true)))
+            .chain(self.right.iter().map(|b| (b, false)))
+    }
+
+    pub fn len(&self) -> usize {
+        self.left.len() + 1 + self.right.len()
     }
 
     pub fn open_or_switch(&mut self, path: PathBuf) -> Result<PathBuf> {
         let target_canon = fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
-        if let Some(idx) = self.buffers.iter().position(|b| {
+        let matches = |b: &BufferState| {
             fs::canonicalize(&b.file_path).unwrap_or_else(|_| b.file_path.clone()) == target_canon
-        }) {
-            self.active_idx = idx;
-            return Ok(self.active().file_path.clone());
+        };
+
+        if matches(&self.active) {
+            return Ok(self.active.file_path.clone());
         }
+
+        if let Some(pos) = self.left.iter().position(matches) {
+            let mut tail = self.left.split_off(pos);
+            let chosen = tail.remove(0);
+            let old_active = std::mem::replace(&mut self.active, chosen);
+            tail.push(old_active);
+            tail.append(&mut self.right);
+            self.right = tail;
+            self.bump_id();
+            return Ok(self.active.file_path.clone());
+        }
+
+        if let Some(pos) = self.right.iter().position(matches) {
+            let mut rest = self.right.split_off(pos);
+            let chosen = rest.remove(0);
+            let old_active = std::mem::replace(&mut self.active, chosen);
+            self.left.push(old_active);
+            self.left.append(&mut self.right);
+            self.right = rest;
+            self.bump_id();
+            return Ok(self.active.file_path.clone());
+        }
+
         let buf = BufferState::open(path)?;
-        let opened_path = buf.file_path.clone();
-        self.buffers.push(buf);
-        self.active_idx = self.buffers.len() - 1;
-        Ok(opened_path)
+        let old_active = std::mem::replace(&mut self.active, buf);
+        self.left.push(old_active);
+        self.left.append(&mut self.right);
+        self.bump_id();
+        Ok(self.active.file_path.clone())
     }
 
     pub fn close_active(&mut self) -> Result<Option<PathBuf>> {
-        if self.buffers.len() <= 1 {
+        if self.len() <= 1 {
             return Ok(None);
         }
-        if self.active().dirty {
-            self.active_mut().save()?;
+        if self.active.dirty {
+            self.active.save()?;
         }
-        self.buffers.remove(self.active_idx);
-        if self.active_idx >= self.buffers.len() {
-            self.active_idx = self.buffers.len() - 1;
-        }
-        Ok(Some(self.active().file_path.clone()))
+        let replacement = if !self.right.is_empty() {
+            self.right.remove(0)
+        } else {
+            self.left.pop().expect("len > 1 guarantees a left buffer")
+        };
+        self.active = replacement;
+        self.bump_id();
+        Ok(Some(self.active.file_path.clone()))
     }
 
     pub fn cycle(&mut self, delta: isize) -> Option<PathBuf> {
-        let len = self.buffers.len();
+        let len = self.len();
         if len <= 1 {
             return None;
         }
-        self.active_idx = ((self.active_idx as isize + delta).rem_euclid(len as isize)) as usize;
-        Some(self.active().file_path.clone())
+        let target_idx = ((self.left.len() as isize + delta).rem_euclid(len as isize)) as usize;
+        let mut all = Vec::with_capacity(len);
+        all.append(&mut self.left);
+        let placeholder = BufferState {
+            file_path: PathBuf::new(),
+            rope: Rope::new(),
+            history: History::new(),
+            cursor_char: 0,
+            preferred_col: 0,
+            scroll_offset: 0,
+            h_scroll: 0,
+            goals: GoalTracker::new(),
+            highlighter: Highlighter::new(),
+            dirty: false,
+            selection_anchor: None,
+        };
+        all.push(std::mem::replace(&mut self.active, placeholder));
+        all.append(&mut self.right);
+
+        let mut tail = all.split_off(target_idx);
+        self.active = tail.remove(0);
+        self.left = all;
+        self.right = tail;
+        self.bump_id();
+        Some(self.active.file_path.clone())
+    }
+
+    fn bump_id(&mut self) {
+        self.active_id = self.next_id;
+        self.next_id += 1;
     }
 }
 

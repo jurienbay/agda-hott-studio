@@ -117,11 +117,11 @@ pub async fn handle_mouse_event(
             if is_click && mouse.row == 0 && mouse.column < editor_right_edge {
                 let mut x = 0u16;
                 let mut clicked_path = None;
-                for (idx, buf) in app.buffers.buffers.iter().enumerate() {
-                    let dirty_len = if buf.dirty { 1 } else { 0 };
+                for (buf, is_active) in app.buffers.iter_tabs() {
+                    let dirty_len = usize::from(buf.dirty);
                     let tab_w = (buf.display_name().chars().count() + 2 + dirty_len) as u16;
                     if mouse.column >= x && mouse.column < x + tab_w {
-                        if idx != app.buffers.active_idx {
+                        if !is_active {
                             clicked_path = Some(buf.file_path.clone());
                         }
                         break;

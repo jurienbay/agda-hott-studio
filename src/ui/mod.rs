@@ -140,9 +140,8 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_buffer_tabs(f: &mut Frame, app: &App, area: Rect) {
-    let mut spans = Vec::with_capacity(app.buffers.buffers.len() * 2 + 2);
-    for (idx, buf) in app.buffers.buffers.iter().enumerate() {
-        let is_active = idx == app.buffers.active_idx;
+    let mut spans = Vec::with_capacity(app.buffers.len() * 2 + 2);
+    for (buf, is_active) in app.buffers.iter_tabs() {
         let dirty = if buf.dirty { "*" } else { "" };
         let style = if is_active {
             Style::default()

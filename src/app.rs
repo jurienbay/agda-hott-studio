@@ -118,7 +118,7 @@ impl App {
     }
 
     pub fn has_unsaved_buffers(&self) -> bool {
-        self.buffers.buffers.iter().any(|b| b.dirty)
+        self.buffers.iter_tabs().any(|(b, _)| b.dirty)
     }
 
     pub fn open_prompt(&mut self, kind: PromptKind) {
@@ -452,7 +452,7 @@ impl App {
                 None => self.status_msg = "Cannot close the last open buffer.".into(),
             },
             EditorAction::PrevBuffer | EditorAction::NextBuffer => {
-                if self.buffers.buffers.len() > 1 {
+                if self.buffers.len() > 1 {
                     if self.buffers.active().dirty {
                         self.buffers.active_mut().save()?;
                     }
