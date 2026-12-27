@@ -7,7 +7,7 @@ use crate::config::EditorAction;
 use crate::outline::build_outline_picker;
 use crate::switcher::build_file_switcher;
 use anyhow::Result;
-use eframe::egui::{text::CCursor, text_selection::CCursorRange};
+use eframe::egui::{self, text::CCursor, text_selection::CCursorRange};
 use std::path::PathBuf;
 use tokio::runtime::Handle;
 use tokio::sync::mpsc;
@@ -40,6 +40,15 @@ fn load_math_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+fn describe_wgpu_adapter(cc: &eframe::CreationContext<'_>) -> String {
+    if let Some(render_state) = &cc.wgpu_render_state {
+        let info = render_state.adapter.get_info();
+        format!("wgpu — {} ({:?})", info.name, info.backend)
+    } else {
+        "Software / Fallback".into()
+    }
+}
+
 pub fn run_gui(file_path: PathBuf) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -58,6 +67,16 @@ pub fn run_gui(file_path: PathBuf) -> Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1320.0, 840.0])
             .with_title("Agda HoTT Studio"),
+        renderer: eframe::Renderer::Wgpu,
+        wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
+            wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(
+                eframe::egui_wgpu::WgpuSetupCreateNew {
+                    power_preference: eframe::wgpu::PowerPreference::HighPerformance,
+                    ..Default::default()
+                },
+            ),
+            ..Default::default()
+        },
         ..Default::default()
     };
 
@@ -67,11 +86,13 @@ pub fn run_gui(file_path: PathBuf) -> Result<()> {
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
             load_math_fonts(&cc.egui_ctx);
+            let gpu_info = describe_wgpu_adapter(cc);
             Ok(Box::new(AgdaGuiApp {
                 rt: handle,
                 app,
                 agda,
                 rx,
+                gpu_info,
                 editor_text: String::new(),
                 synced_buf_idx: usize::MAX,
                 pending_cursor: None,
@@ -86,6 +107,7 @@ struct AgdaGuiApp {
     app: App,
     agda: AgdaClient,
     rx: mpsc::UnboundedReceiver<AgdaEvent>,
+    gpu_info: String,
     editor_text: String,
     synced_buf_idx: usize,
     pending_cursor: Option<usize>,
@@ -613,7 +635,7 @@ impl eframe::App for AgdaGuiApp {
         });
 
         // Delegate all GUI modals & popups to `gui::modals`
-        let outcome = modals::render_modals(ctx, &mut self.app);
+        let outcome = modals::render_modals(ctx, &mut self.app, &self.gpu_info);
         if let Some(sym) = outcome.insert_unicode {
             self.insert_unicode_resolved(&sym);
         }

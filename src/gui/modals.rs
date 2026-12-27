@@ -9,7 +9,7 @@ pub struct GuiModalOutcome {
     pub insert_unicode: Option<String>,
 }
 
-pub fn render_modals(ctx: &egui::Context, app: &mut App) -> GuiModalOutcome {
+pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiModalOutcome {
     let mut outcome = GuiModalOutcome {
         submit_prompt: None,
         jump_to_char: None,
@@ -209,7 +209,7 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App) -> GuiModalOutcome {
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(440.0)
+            .default_width(480.0)
             .show(ctx, |ui| {
                 ui.heading(format!(
                     "Loki — Agda HoTT Studio v{}",
@@ -233,6 +233,10 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App) -> GuiModalOutcome {
                             .filter(|s| !s.is_empty())
                             .unwrap_or("MIT"),
                     );
+                    ui.end_row();
+
+                    ui.strong("Renderer:");
+                    ui.monospace(gpu_info);
                     ui.end_row();
 
                     ui.strong("Protocol:");
