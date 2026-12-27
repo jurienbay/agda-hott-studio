@@ -1,3 +1,6 @@
+use std::cmp::Ordering;
+use std::collections::VecDeque;
+
 const CLOUD_SAMPLES: usize = 32;
 
 #[derive(Clone, Copy)]
@@ -5,6 +8,12 @@ struct CloudPoint {
     x: f32,
     y: f32,
     stroke_id: usize,
+}
+
+impl CloudPoint {
+    fn dist(self, other: Self) -> f32 {
+        (self.x - other.x).hypot(self.y - other.y)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -50,9 +59,12 @@ impl PenSketchpad {
             y: ny.clamp(0.0, 1.0),
             pressure: pressure.clamp(0.15, 1.0),
         };
-        if self.active_stroke.last().map_or(true, |prev| {
-            ((prev.x - pt.x).powi(2) + (prev.y - pt.y).powi(2)).sqrt() >= 0.006
-        }) {
+        let far_enough = self
+            .active_stroke
+            .last()
+            .is_none_or(|prev| (prev.x - pt.x).hypot(prev.y - pt.y) >= 0.006);
+
+        if far_enough {
             self.active_stroke.push(pt);
         }
     }
@@ -81,7 +93,7 @@ impl PenSketchpad {
     }
 
     pub fn pick_candidate(&mut self, idx: usize) -> Option<&'static str> {
-        let sym = self.candidates.get(idx).map(|c| c.0)?;
+        let &(sym, _, _) = self.candidates.get(idx)?;
         if !self.diagram_mode {
             self.clear();
         }
@@ -89,33 +101,32 @@ impl PenSketchpad {
     }
 
     pub fn recompute_candidates(&mut self) {
-        if self.strokes.is_empty() {
+        let raw_pts: Vec<CloudPoint> = self
+            .strokes
+            .iter()
+            .enumerate()
+            .flat_map(|(stroke_id, stroke)| {
+                stroke.iter().map(move |pt| CloudPoint {
+                    x: pt.x,
+                    y: pt.y,
+                    stroke_id,
+                })
+            })
+            .collect();
+
+        if raw_pts.len() < 2 {
             self.candidates.clear();
             return;
         }
-        let mut raw_pts = Vec::new();
-        for (sid, stroke) in self.strokes.iter().enumerate() {
-            for pt in stroke {
-                raw_pts.push(CloudPoint {
-                    x: pt.x,
-                    y: pt.y,
-                    stroke_id: sid,
-                });
-            }
-        }
-        if raw_pts.len() < 2 {
-            return;
-        }
+
         let query = normalize_cloud(&raw_pts, CLOUD_SAMPLES);
         let mut scored: Vec<(&'static str, &'static str, f32)> = self
             .templates
             .iter()
-            .map(|tpl| {
-                let d = greedy_cloud_match(&query, &tpl.cloud);
-                (tpl.sym, tpl.name, d)
-            })
+            .map(|tpl| (tpl.sym, tpl.name, greedy_cloud_match(&query, &tpl.cloud)))
             .collect();
-        scored.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+
+        scored.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(Ordering::Equal));
         scored.truncate(4);
         self.candidates = scored;
     }
@@ -123,27 +134,34 @@ impl PenSketchpad {
 
 fn normalize_cloud(points: &[CloudPoint], n: usize) -> Vec<CloudPoint> {
     let mut resampled = resample_points(points, n);
-    let (mut min_x, mut min_y) = (f32::MAX, f32::MAX);
-    let (mut max_x, mut max_y) = (f32::MIN, f32::MIN);
-    for p in &resampled {
-        min_x = min_x.min(p.x);
-        min_y = min_y.min(p.y);
-        max_x = max_x.max(p.x);
-        max_y = max_y.max(p.y);
+    if resampled.is_empty() {
+        return resampled;
     }
+
+    let (min_x, min_y, max_x, max_y) = resampled.iter().fold(
+        (f32::MAX, f32::MAX, f32::MIN, f32::MIN),
+        |(min_x, min_y, max_x, max_y), p| {
+            (
+                min_x.min(p.x),
+                min_y.min(p.y),
+                max_x.max(p.x),
+                max_y.max(p.y),
+            )
+        },
+    );
+
     let scale = (max_x - min_x).max(max_y - min_y).max(1e-4);
     for p in &mut resampled {
         p.x = (p.x - min_x) / scale;
         p.y = (p.y - min_y) / scale;
     }
 
-    let (mut cx, mut cy) = (0.0, 0.0);
-    for p in &resampled {
-        cx += p.x;
-        cy += p.y;
-    }
-    cx /= resampled.len() as f32;
-    cy /= resampled.len() as f32;
+    let len = resampled.len() as f32;
+    let (sum_x, sum_y) = resampled
+        .iter()
+        .fold((0.0, 0.0), |(sx, sy), p| (sx + p.x, sy + p.y));
+    let (cx, cy) = (sum_x / len, sum_y / len);
+
     for p in &mut resampled {
         p.x -= cx;
         p.y -= cy;
@@ -152,106 +170,107 @@ fn normalize_cloud(points: &[CloudPoint], n: usize) -> Vec<CloudPoint> {
 }
 
 fn resample_points(points: &[CloudPoint], n: usize) -> Vec<CloudPoint> {
-    let mut total_len = 0.0f32;
-    for i in 1..points.len() {
-        if points[i].stroke_id == points[i - 1].stroke_id {
-            total_len += ((points[i].x - points[i - 1].x).powi(2)
-                + (points[i].y - points[i - 1].y).powi(2))
-            .sqrt();
-        }
-    }
-    if total_len < 1e-4 {
-        return vec![points[0]; n];
+    let Some(&first) = points.first() else {
+        return Vec::new();
+    };
+
+    let total_len: f32 = points
+        .windows(2)
+        .filter(|w| w[0].stroke_id == w[1].stroke_id)
+        .map(|w| w[0].dist(w[1]))
+        .sum();
+
+    if total_len < 1e-4 || n <= 1 {
+        return vec![first; n];
     }
 
     let interval = total_len / (n - 1) as f32;
     let mut dist_acc = 0.0f32;
     let mut out = Vec::with_capacity(n);
-    out.push(points[0]);
+    out.push(first);
 
-    let mut pts: Vec<CloudPoint> = points.to_vec();
-    let mut i = 1usize;
-    while i < pts.len() {
-        if pts[i].stroke_id != pts[i - 1].stroke_id {
-            i += 1;
+    let mut queue: VecDeque<CloudPoint> = points.iter().copied().collect();
+    let Some(mut prev) = queue.pop_front() else {
+        return out;
+    };
+
+    while let Some(curr) = queue.front().copied() {
+        if curr.stroke_id != prev.stroke_id {
+            prev = queue.pop_front().unwrap();
             continue;
         }
-        let dx = pts[i].x - pts[i - 1].x;
-        let dy = pts[i].y - pts[i - 1].y;
-        let d = (dx * dx + dy * dy).sqrt();
+        let d = prev.dist(curr);
         if dist_acc + d >= interval && d > 1e-6 {
             let t = (interval - dist_acc) / d;
             let q = CloudPoint {
-                x: pts[i - 1].x + t * dx,
-                y: pts[i - 1].y + t * dy,
-                stroke_id: pts[i].stroke_id,
+                x: prev.x + t * (curr.x - prev.x),
+                y: prev.y + t * (curr.y - prev.y),
+                stroke_id: curr.stroke_id,
             };
             out.push(q);
-            pts.insert(i, q);
+            prev = q;
             dist_acc = 0.0;
         } else {
             dist_acc += d;
+            prev = queue.pop_front().unwrap();
         }
-        i += 1;
     }
-    while out.len() < n {
-        out.push(*out.last().unwrap());
+
+    if let Some(&last) = out.last() {
+        out.resize(n, last);
     }
-    out.truncate(n);
     out
 }
 
 fn greedy_cloud_match(a: &[CloudPoint], b: &[CloudPoint]) -> f32 {
-    let step = (a.len() as f32).powf(0.5).floor().max(1.0) as usize;
-    let mut min_dist = f32::MAX;
-    let mut i = 0;
-    while i < a.len() {
-        min_dist = min_dist.min(cloud_distance(a, b, i));
-        min_dist = min_dist.min(cloud_distance(b, a, i));
-        i += step;
+    let n = a.len().min(b.len());
+    if n == 0 {
+        return f32::MAX;
     }
-    min_dist
+    let step = (n as f32).sqrt().floor().max(1.0) as usize;
+
+    (0..n)
+        .step_by(step)
+        .flat_map(|start| [cloud_distance(a, b, start), cloud_distance(b, a, start)])
+        .fold(f32::MAX, f32::min)
 }
 
 fn cloud_distance(a: &[CloudPoint], b: &[CloudPoint], start: usize) -> f32 {
-    let n = a.len();
+    let n = a.len().min(b.len());
     let mut matched = vec![false; n];
     let mut sum = 0.0f32;
-    let mut i = start;
-    loop {
-        let mut best_j = 0;
-        let mut best_d = f32::MAX;
-        for (j, used) in matched.iter().enumerate() {
-            if !used {
-                let d = ((a[i].x - b[j].x).powi(2) + (a[i].y - b[j].y).powi(2)).sqrt();
-                if d < best_d {
-                    best_d = d;
-                    best_j = j;
-                }
-            }
-        }
-        matched[best_j] = true;
-        let weight = 1.0 - (((i + n - start) % n) as f32 / n as f32);
-        sum += weight * best_d;
-        i = (i + 1) % n;
-        if i == start {
-            break;
+
+    for offset in 0..n {
+        let i = (start + offset) % n;
+        let pt_a = a[i];
+
+        if let Some((best_j, best_d)) = b
+            .iter()
+            .take(n)
+            .enumerate()
+            .filter(|(j, _)| !matched[*j])
+            .map(|(j, &pt_b)| (j, pt_a.dist(pt_b)))
+            .min_by(|x, y| x.1.partial_cmp(&y.1).unwrap_or(Ordering::Equal))
+        {
+            matched[best_j] = true;
+            let weight = 1.0 - (offset as f32 / n as f32);
+            sum += weight * best_d;
         }
     }
     sum
 }
 
 fn tpl(sym: &'static str, name: &'static str, strokes: &[&[(f32, f32)]]) -> SymbolTemplate {
-    let mut pts = Vec::new();
-    for (sid, s) in strokes.iter().enumerate() {
-        for &(x, y) in *s {
-            pts.push(CloudPoint {
-                x,
-                y,
-                stroke_id: sid,
-            });
-        }
-    }
+    let pts: Vec<CloudPoint> = strokes
+        .iter()
+        .enumerate()
+        .flat_map(|(stroke_id, stroke)| {
+            stroke
+                .iter()
+                .map(move |&(x, y)| CloudPoint { x, y, stroke_id })
+        })
+        .collect();
+
     SymbolTemplate {
         sym,
         name,
