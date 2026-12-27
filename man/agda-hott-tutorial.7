@@ -1,0 +1,116 @@
+.TH AGDA-HOTT-TUTORIAL 7 "December 2026" "agda-hott-studio 0.1.0" "Miscellaneous Information Manual"
+.SH NAME
+agda-hott-tutorial \- hands-on introduction to interactive theorem proving in Cubical Agda and HoTT with Agda HoTT Studio
+.SH DESCRIPTION
+This guide introduces the core mental model and interactive workflow of Homotopy Type Theory (HoTT), Cubical Agda, and synthetic differential geometry using
+.BR agda-hott-studio (1)
+(Agda HoTT Studio).
+.PP
+In Homotopy Type Theory, types are viewed as topological spaces (or \fI\(if\fP-groupoids), terms \fBa : A\fR are points in that space, and equality proofs \fBp : x \(== y\fR are continuous paths from \fBx\fR to \fBy\fR parameterized by the abstract interval \fBi : I\fR with left endpoint \fBi0\fR and right endpoint \fBi1\fR.
+.SH STEP 1: STARTING A MODULE AND LOADING HOLES
+Launch Agda HoTT Studio in either terminal or GUI mode:
+.PP
+.RS
+.nf
+agda-hott-studio IntroHoTT.agda
+agda-hott-studio \-\-gui IntroHoTT.agda
+.fi
+.RE
+.PP
+A new file automatically begins with the Cubical Agda pragma and prelude import:
+.PP
+.RS
+.nf
+{-# OPTIONS --cubical --guardedness #-}
+module IntroHoTT where
+
+open import Cubical.Foundations.Prelude
+.fi
+.RE
+.PP
+Press \fBCtrl+L\fR at any time to save the buffer and typecheck with Agda.
+.SH STEP 2: PATHS AS FUNCTIONS OUT OF THE INTERVAL
+In Cubical Agda, a path \fBp : x \(== y\fR is literally a function \fBp : I \(-> A\fR from the abstract interval \fBI\fR into \fBA\fR such that evaluating \fBp\fR at the left endpoint (\fBp i0\fR) reduces definitionally to \fBx\fR, and evaluating \fBp\fR at the right endpoint (\fBp i1\fR) reduces definitionally to \fBy\fR.
+.PP
+Try writing reflexivity and symmetry using \fB\\==\fR (\(==), \fB\\lambda\fR (\(*l), and \fB\\~\fR (\u223C, interval reversal):
+.PP
+.RS
+.nf
+reflPath : {A : Type} (x : A) \(-> x \(== x
+reflPath x = {!  !}
+
+symPath : {A : Type} {x y : A} \(-> x \(== y \(-> y \(== x
+symPath p = {!  !}
+.fi
+.RE
+.PP
+Press \fBCtrl+L\fR to load the holes, then press \fBTab\fR to jump into the first \fB{! !}\fR hole. Look at the top-right \fBGoal & Cubical Boundaries\fR pane: Agda shows both the expected goal type and the required endpoint boundary conditions (\fB|- i = i0 \(-> x\fR and \fB|- i = i1 \(-> x\fR).
+.PP
+Inside the first hole, type \fB\\lambda i \(-> x\fR and press \fBCtrl+R\fR (Refine) to fill the goal. Inside the second hole, type \fB\\lambda i \(-> p (~ i)\fR (reversing the interval direction so \fBp (~ i0)\fR = \fBp i1\fR = \fBy\fR and \fBp (~ i1)\fR = \fBp i0\fR = \fBx\fR) and press \fBCtrl+R\fR.
+.SH STEP 3: CASE SPLITTING ON HIGHER INDUCTIVE TYPES (S¹)
+Higher Inductive Types (HITs) define spaces by specifying both point constructors and path constructors. The circle \fBS¹\fR has a point \fBbase : S¹\fR and a non-trivial loop \fBloop : base \(== base\fR:
+.PP
+.RS
+.nf
+data S¹ : Type where
+  base : S¹
+  loop : base \(== base
+
+doubleLoop : S¹ \(-> S¹
+doubleLoop x = {! x !}
+.fi
+.RE
+.PP
+Place your cursor inside \fB{! x !}\fR and press \fBCtrl+C\fR (Case Split). Agda automatically expands the definition into the two constructors \fBbase\fR and \fBloop i\fR, showing the exact boundary conditions \fB|- i = i0 \(-> base\fR and \fB|- i = i1 \(-> base\fR that your loop clause must satisfy (solved by \fB(loop \(bu loop) i\fR, using \fB\\bullet\fR for path concatenation).
+.SH STEP 4: EXPLORING LIBRARY DEFINITIONS AND HELPER LEMMAS
+.TP
+.B Inspecting Standard Library Types (F12)
+Move your cursor onto \fBPathP\fR, \fBtransport\fR, or \fBhcomp\fR and press \fBF12\fR to jump straight into the installed \fIagda-cubical\fR library source file. Use \fBAlt+Left\fR to return to your buffer.
+.TP
+.B Extracting Helper Lemmas (Ctrl+E + Alt+V)
+When a proof term becomes complex, write a placeholder call like \fB{! my-helper x y !}\fR inside a hole and press \fBCtrl+E\fR. Agda synthesizes the exact dependent type signature in the bottom-right pane; press \fBAlt+V\fR to insert that signature and a fresh hole stub directly above your current lemma.
+.TP
+.B Normalizing Expressions (Ctrl+N)
+Press \fBCtrl+N\fR (even while inside a hole) to evaluate any expression to normal form and verify that endpoint reductions (\fBi0\fR / \fBi1\fR) compute as expected.
+.SH STEP 5: COHESIVE HoTT & SYNTHETIC DIFFERENTIAL GEOMETRY
+Agda HoTT Studio includes built-in backslash Unicode sequences (\fB\\flat\fR \(-> \u266D, \fB\\sharp\fR \(-> \u266F, \fB\\bigcirc\fR \(-> \u25EF, \fB\\partial\fR \(-> \(pd, \fB\\nabla\fR \(-> \(gr, \fB\\otimes\fR \(-> \(c*, \fB\\hbar\fR \(-> \u210F) for formalizing cohesive modalities and synthetic differential geometry.
+.PP
+In cohesive HoTT, three adjoint modalities (\fB\u266D \(ad id \(ad \u266F\fR) alongside the shape modality \fB\u25EF\fR separate continuous topology from discrete points:
+.TP
+.B \u266D X (Flat / Discrete Modality, \fB\\flat\fP)
+Strips away cohesion, leaving the underlying discrete set of points of \fBX\fR.
+.TP
+.B \u266F X (Sharp / Codiscrete Modality, \fB\\sharp\fP)
+Endows the points of \fBX\fR with indiscrete (chaotic) cohesion.
+.TP
+.B \u25EF X (Shape / de Rham Modality, \fB\\bigcirc\fP)
+Contracts infinitesimal and continuous paths in \fBX\fR to discrete homotopy types (producing the de Rham stack \fB\u25EF M\fR of a smooth manifold \fBM\fR).
+.PP
+In Synthetic Differential Geometry (SDG), tangent vectors are represented directly as maps out of the first-order infinitesimal disk \fBD = { d : R | d² \(== 0 }\fR rather than limits of secants. Using Agda HoTT Studio's Unicode expansion, you can axiomatize the Kock-Lawvere axiom and tangent bundle \fBTM = (D \(-> M)\fR cleanly:
+.PP
+.RS
+.nf
+postulate
+  R : Type
+  _+_ _*_ : R \(-> R \(-> R
+  0R 1R : R
+
+D : Type
+D = \(*S[ d \(mo R ] (d * d \(== 0R)
+
+-- Kock-Lawvere Axiom: every map D \(-> R is uniquely affine
+postulate
+  kock-lawvere : (f : D \(-> R) \(-> \(*S[ b \(mo R ] (\(*f d \(-> f d \(== f 0R + (b * fst d))
+
+-- Synthetic Tangent Bundle of a space M
+T : Type \(-> Type
+T M = D \(-> M
+.fi
+.RE
+.PP
+Notice how \fB\\Sigma\fR (\(*S), \fB\\in\fR (\(mo), and \fB\\forall\fR (\(*f) let you read and typecheck synthetic differential geometry statements almost verbatim from textbook notation.
+.SH AUTHORS
+Written by the Agda HoTT Studio contributors.
+.SH SEE ALSO
+.BR agda-hott-studio (1),
+.BR agda (1)

@@ -1,0 +1,256 @@
+use crate::app::{App, PromptKind};
+use crate::switcher::resolve_switcher_target;
+use eframe::egui::{self, Color32};
+
+pub struct GuiModalOutcome {
+    pub submit_prompt: Option<(PromptKind, String)>,
+    pub jump_to_char: Option<usize>,
+    pub switch_to_path: Option<std::path::PathBuf>,
+    pub insert_unicode: Option<String>,
+}
+
+pub fn render_modals(ctx: &egui::Context, app: &mut App) -> GuiModalOutcome {
+    let mut outcome = GuiModalOutcome {
+        submit_prompt: None,
+        jump_to_char: None,
+        switch_to_path: None,
+        insert_unicode: None,
+    };
+
+    // 1. Floating HoTT & Physics Unicode Candidate Popup (`\` active)
+    if app.unicode.is_active() {
+        let matches = app.unicode.candidates();
+        let seq = app.unicode.active_seq().unwrap_or("").to_string();
+        let selected = app.unicode.selected_index();
+        let mut clicked_sym = None;
+
+        egui::Area::new(egui::Id::new("unicode_popup"))
+            .anchor(egui::Align2::LEFT_BOTTOM, [16.0, -32.0])
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .fill(Color32::from_rgb(18, 22, 30))
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        Color32::from_rgb(137, 220, 235),
+                    ))
+                    .show(ui, |ui| {
+                        ui.set_min_width(340.0);
+                        ui.colored_label(
+                            Color32::from_rgb(137, 220, 235),
+                            format!("HoTT Symbols: \\{} ({} matches)", seq, matches.len()),
+                        );
+                        ui.separator();
+
+                        if matches.is_empty() {
+                            ui.label("No matching symbol (Space inserts literal)");
+                        } else {
+                            for (idx, entry) in matches.iter().take(10).enumerate() {
+                                let is_sel = idx == selected;
+                                let row_text = format!(
+                                    " {:<3}  \\{:<10}  {}",
+                                    entry.sym, entry.seq, entry.desc
+                                );
+                                if ui.selectable_label(is_sel, row_text).clicked() {
+                                    clicked_sym = Some(entry.sym.to_string());
+                                }
+                            }
+                        }
+                    });
+            });
+
+        if let Some(sym) = clicked_sym {
+            let _ = app.unicode.cancel();
+            outcome.insert_unicode = Some(sym);
+        }
+    }
+
+    // 2. Normalize / Infer Type Prompt Modal (`Ctrl+N` / `Ctrl+D`)
+    if let Some(mut prompt) = app.prompt.take() {
+        let mut open = true;
+        let mut submitted = false;
+        let mut cancelled = false;
+        egui::Window::new(prompt.label())
+            .open(&mut open)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                let resp = ui.text_edit_singleline(&mut prompt.input);
+                resp.request_focus();
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    submitted = true;
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancelled = true;
+                }
+            });
+
+        if submitted {
+            let expr = prompt.input.trim().to_string();
+            if !expr.is_empty() {
+                outcome.submit_prompt = Some((prompt.kind, expr));
+            }
+        } else if open && !cancelled {
+            app.prompt = Some(prompt);
+        }
+    }
+
+    // 3. Outline Window (`Ctrl+O`)
+    if let Some(mut outline) = app.outline.take() {
+        let mut open = true;
+        let mut jumped = false;
+        let mut cancelled = false;
+        egui::Window::new("Outline / Jump to Lemma")
+            .open(&mut open)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                let resp = ui.text_edit_singleline(&mut outline.query);
+                resp.request_focus();
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancelled = true;
+                }
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    for item in outline.filtered() {
+                        let label = format!(
+                            "Ln {:>3} [{}] {} {}",
+                            item.line_idx + 1,
+                            item.kind,
+                            item.name,
+                            item.detail
+                        );
+                        if ui.selectable_label(false, label).clicked() {
+                            outcome.jump_to_char = Some(item.char_offset);
+                            jumped = true;
+                        }
+                    }
+                });
+            });
+        if open && !jumped && !cancelled {
+            app.outline = Some(outline);
+        }
+    }
+
+    // 4. File Switcher Window (`Ctrl+P`)
+    if let Some(mut switcher) = app.switcher.take() {
+        let mut open = true;
+        let mut chosen_path = None;
+        let mut cancelled = false;
+        egui::Window::new("Switch or Create Agda Module")
+            .open(&mut open)
+            .collapsible(false)
+            .show(ctx, |ui| {
+                let resp = ui.text_edit_singleline(&mut switcher.query);
+                resp.request_focus();
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    chosen_path = resolve_switcher_target(&switcher);
+                }
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancelled = true;
+                }
+                egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                    for item in switcher.filtered() {
+                        let tag = if item.is_open { "[open]" } else { "[disk]" };
+                        let label = format!("{} {}", tag, item.path.display());
+                        if ui.selectable_label(false, label).clicked() {
+                            chosen_path = Some(item.path.clone());
+                        }
+                    }
+                });
+            });
+        if chosen_path.is_some() {
+            outcome.switch_to_path = chosen_path;
+        } else if open && !cancelled {
+            app.switcher = Some(switcher);
+        }
+    }
+
+    // 5. Keybinding Reference Modal (`F1`)
+    if app.show_help {
+        let mut open = true;
+        egui::Window::new("Agda HoTT Studio — Keybindings (agda-hott-studio.toml)")
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(680.0)
+            .show(ctx, |ui| {
+                egui::Grid::new("help_grid").striped(true).show(ui, |ui| {
+                    let k = &app.keys;
+                    let pairs = [
+                        (&k.load, "Save & typecheck", &k.open_switcher, "Switch / create module"),
+                        (&k.next_goal, "Jump to next hole", &k.close_buffer, "Close active tab"),
+                        (&k.insert_hole, "Insert {!  !} hole", &k.open_outline, "Jump to lemma / decl"),
+                        (&k.refine, "Refine / give goal", &k.goto_definition, "Go to definition"),
+                        (&k.auto_proof, "Auto-proof search", &k.prompt_normalize, "Normalize expression"),
+                        (&k.case_split, "Case split {! var !}", &k.prompt_infer_type, "Infer expression type"),
+                        (&k.helper_function, "Generate helper sig", &k.insert_helper, "Insert helper above"),
+                        (&k.why_in_scope, "Why in scope", &k.abort, "Abort Agda command"),
+                        (&k.toggle_comment, "Toggle -- comment", &k.undo, "Undo (+ reload)"),
+                        (&k.copy, "Copy selection / line", &k.paste, "Paste from clipboard"),
+                        (&k.delete_line, "Delete current line", &k.about, "About & License info"),
+                        (&k.quit, "Quit (unsaved guard)", &k.help, "Toggle this help modal"),
+                    ];
+                    for (k1, d1, k2, d2) in pairs {
+                        ui.monospace(k1);
+                        ui.label(d1);
+                        ui.separator();
+                        ui.monospace(k2);
+                        ui.label(d2);
+                        ui.end_row();
+                    }
+                });
+            });
+        if !open {
+            app.show_help = false;
+        }
+    }
+
+    // 6. About Modal (`Shift+F1`)
+    if app.show_about {
+        let mut open = true;
+        egui::Window::new("About Agda HoTT Studio")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(440.0)
+            .show(ctx, |ui| {
+                ui.heading(format!(
+                    "Loki — Agda HoTT Studio v{}",
+                    env!("CARGO_PKG_VERSION")
+                ));
+                ui.label("Interactive proof assistant environment for Cubical Agda, Homotopy Type Theory, and synthetic differential geometry.");
+                ui.separator();
+
+                egui::Grid::new("about_grid").spacing([12.0, 6.0]).show(ui, |ui| {
+                    ui.strong("Author(s):");
+                    ui.label(
+                        option_env!("CARGO_PKG_AUTHORS")
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("Edward <nobody@example.com>"),
+                    );
+                    ui.end_row();
+
+                    ui.strong("License:");
+                    ui.label(
+                        option_env!("CARGO_PKG_LICENSE")
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or("MIT"),
+                    );
+                    ui.end_row();
+
+                    ui.strong("Protocol:");
+                    ui.monospace("agda --interaction-json");
+                    ui.end_row();
+
+                    ui.strong("Manuals:");
+                    ui.monospace("man 1 agda-hott-studio | man 7 agda-hott-tutorial");
+                    ui.end_row();
+                });
+
+                ui.separator();
+                ui.small("Copyright (c) 2026 Agda HoTT Studio Contributors — Released under the MIT License.");
+            });
+        if !open {
+            app.show_about = false;
+        }
+    }
+
+    outcome
+}

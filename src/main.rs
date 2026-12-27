@@ -1,0 +1,113 @@
+mod agda;
+mod app;
+mod buffer;
+mod config;
+mod goals;
+mod gui;
+mod highlight;
+mod history;
+mod input;
+mod outline;
+mod picker;
+mod span;
+mod switcher;
+mod ui;
+mod unicode;
+
+use agda::{AgdaClient, AgdaEvent};
+use anyhow::Result;
+use app::{AgdaFollowUp, App};
+use crossterm::{
+    event::{DisableMouseCapture, EnableMouseCapture, Event, EventStream},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use futures::StreamExt;
+use ratatui::{backend::CrosstermBackend, Terminal};
+use std::{env, io, path::PathBuf};
+use tokio::sync::mpsc;
+
+enum FrontendMode {
+    Tui,
+    Gui,
+}
+
+fn parse_args() -> (FrontendMode, PathBuf) {
+    let mut mode = FrontendMode::Tui;
+    let mut file_arg = None;
+
+    for arg in env::args().skip(1) {
+        match arg.as_str() {
+            "--gui" | "-g" => mode = FrontendMode::Gui,
+            "--tui" | "-t" => mode = FrontendMode::Tui,
+            "--help" | "-h" => {
+                println!("Usage: agda-hott-tui [--tui | --gui] [FILE.agda]");
+                std::process::exit(0);
+            }
+            other => file_arg = Some(other.to_string()),
+        }
+    }
+
+    let path = PathBuf::from(file_arg.unwrap_or_else(|| "Sandbox.agda".to_string()));
+    (mode, path)
+}
+
+fn main() -> Result<()> {
+    let (mode, file_path) = parse_args();
+    match mode {
+        FrontendMode::Gui => gui::run_gui(file_path),
+        FrontendMode::Tui => run_tui(file_path),
+    }
+}
+
+#[tokio::main]
+async fn run_tui(file_path: PathBuf) -> Result<()> {
+    let mut app = App::new(file_path.clone())?;
+    let (tx, mut rx) = mpsc::unbounded_channel::<AgdaEvent>();
+    let mut agda = AgdaClient::spawn(&file_path, tx).await?;
+    agda.load().await?;
+
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
+    let mut events = EventStream::new();
+
+    loop {
+        terminal.draw(|f| ui::draw_ui(f, &mut app))?;
+
+        tokio::select! {
+            Some(Ok(ev)) = events.next() => {
+                match ev {
+                    Event::Key(key) => {
+                        if input::handle_key_event(key, &mut app, &mut agda).await? {
+                            break;
+                        }
+                    }
+                    Event::Mouse(mouse) => {
+                        let size = terminal.size()?;
+                        input::handle_mouse_event(mouse, size.width, size.height, &mut app, &mut agda).await?;
+                    }
+                    _ => {}
+                }
+            }
+            Some(ev) = rx.recv() => {
+                if let Some(follow_up) = app.handle_agda_event(ev) {
+                    match follow_up {
+                        AgdaFollowUp::InspectGoal(id) => {
+                            agda.goal_type_and_context(id).await?;
+                        }
+                        AgdaFollowUp::SaveAndReload => {
+                            app.buffers.active_mut().save()?;
+                            agda.load().await?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
+    Ok(())
+}

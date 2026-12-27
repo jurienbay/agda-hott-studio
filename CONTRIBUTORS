@@ -1,0 +1,11 @@
+# Contributors
+
+Thank you to everyone who has contributed to **Agda HoTT Studio** (`agda-hott-studio`).
+
+## How to Add Yourself
+
+If you have submitted a pull request or contributed to this project, please append a line to the list below using the following format:
+
+```text
+* Name (@github-handle) <optional-email@example.com> — Brief description of contribution
+```

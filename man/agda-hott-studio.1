@@ -1,0 +1,97 @@
+.TH AGDA-HOTT-STUDIO 1 "December 2026" "agda-hott-studio 0.1.0" "User Commands"
+.SH NAME
+agda-hott-studio \- Agda HoTT Studio: terminal and native GUI interactive theorem-proving environment for Cubical Agda and HoTT
+.SH SYNOPSIS
+.B agda-hott-studio
+[\fB\-\-studio\fR | \fB\-\-gui\fR]
+[\fIFILE.agda\fR]
+.br
+.B agda-hott-studio
+\fB\-\-help\fR
+.SH DESCRIPTION
+.B agda-hott-studio
+(Agda HoTT Studio) is an interactive proof assistant frontend for Agda (\fBagda \-\-interaction\-json\fR) designed for Homotopy Type Theory (HoTT), Cubical Agda, and synthetic differential geometry. It provides both a lightweight terminal user interface (\fB\-\-studio\fR, default) built with Ratatui and a native GPU-accelerated desktop interface (\fB\-\-gui\fR) built with egui.
+.PP
+If \fIFILE.agda\fR is omitted, it opens or creates \fISandbox.agda\fR in the current working directory pre-populated with \fB\-\-cubical \-\-guardedness\fR options.
+.SH OPTIONS
+.TP
+.BR \-t ", " \-\-studio
+Launch the terminal user interface (default).
+.TP
+.BR \-g ", " \-\-gui
+Launch the native desktop graphical interface.
+.TP
+.BR \-h ", " \-\-help
+Print usage summary and exit.
+.SH DEFAULT KEYBINDINGS
+All keybindings are configurable in \fIagda-hott-studio.toml\fR and viewable inside the application by pressing \fBF1\fR.
+.SS Proof Tactics & Inspection
+.TP
+.B Ctrl+L
+Save active buffer and typecheck with Agda.
+.TP
+.B Tab
+Jump cursor into the next \fB{! !}\fR interaction hole and inspect its goal type, context, and Cubical boundary conditions.
+.TP
+.B Ctrl+B / Alt+Space
+Insert a new \fB{!  !}\fR hole and position the cursor inside it.
+.TP
+.B Ctrl+R
+Refine or introduce into the active hole.
+.TP
+.B Ctrl+A
+Run Agda automated proof search (Agsy) on the active hole.
+.TP
+.B Ctrl+C
+Case split on the variable written inside \fB{! var !}\fR.
+.TP
+.B Ctrl+E
+Generate the dependent type signature for a helper call written inside \fB{! helper args !}\fR.
+.TP
+.B Alt+V
+Insert the most recently generated helper lemma signature and stub directly above the current top-level declaration.
+.TP
+.B Ctrl+N / Ctrl+D
+Open interactive prompt to normalize an expression or infer its type (scoped to the active hole if inside one).
+.SS Navigation, Buffers & Editing
+.TP
+.B F1
+Toggle the interactive keybinding reference overlay.
+.TP
+.B F12
+Go to definition of the symbol under the cursor (including into \fIagda-cubical\fR library modules).
+.TP
+.B Ctrl+O
+Open fuzzy outline modal to jump to top-level definitions, data types, records, or modules.
+.TP
+.B Ctrl+P
+Open fuzzy file switcher to open existing \fI.agda\fR modules or create new ones.
+.TP
+.B Alt+Left / Alt+Right
+Cycle between open file tabs (auto-saves dirty buffers).
+.TP
+.B Ctrl+W
+Save and close the active buffer tab.
+.TP
+.B Ctrl+S / Esc
+Save active buffer / Quit application (prompts twice if unsaved changes exist).
+.TP
+.B Ctrl+Z / Ctrl+Y
+Undo / Redo buffer edits and reload Agda state.
+.TP
+.B Shift+Arrows / Ctrl+U / Ctrl+X / Ctrl+V
+Extend text selection, copy to system clipboard, cut selection, and paste from clipboard.
+.SH UNICODE INPUT
+Typing \fB\\\fR opens a searchable popup of HoTT, Cubical, and theoretical physics symbols (such as \fB\\to\fR \(-> \(->, \fB\\==\fR \(-> \(==, \fB\\flat\fR \(-> \u266D, \fB\\sharp\fR \(-> \u266F, \fB\\bigcirc\fR \(-> \u25EF, \fB\\partial\fR \(-> \(pd, \fB\\nabla\fR \(-> \(gr, \fB\\otimes\fR \(-> \(c*, \fB\\hbar\fR \(-> \u210F). Press \fBTab\fR, \fBEnter\fR, or \fBSpace\fR to commit the selected symbol, or \fBEsc\fR to insert the literal backslash sequence.
+.SH FILES
+.TP
+.I ./agda-hott-studio.toml
+Per-project keybinding configuration file (auto-generated on first launch if absent).
+.TP
+.I ~/.config/agda-hott-studio/config.toml
+User-wide fallback keybinding configuration file.
+.SH AUTHORS
+Written by the Agda HoTT Studio contributors.
+.SH SEE ALSO
+.BR agda-hott-tutorial (7),
+.BR agda (1)

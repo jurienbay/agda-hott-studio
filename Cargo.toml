@@ -1,0 +1,40 @@
+[package]
+name = "agda-hott-studio"
+version = "0.1.0"
+edition = "2024"
+authors = ["Edward O'Callaghan <nobody@jurienbay.xyz>"]
+description = "Terminal and native GUI interactive theorem-proving environment for Cubical Agda and HoTT"
+license = "AGPL"
+
+[dependencies]
+anyhow = "1.0"
+arboard = "3.4"
+crossterm = { version = "0.28", features = ["event-stream"] }
+eframe = "0.31"
+egui = "0.31"
+futures = "0.3"
+nucleo-matcher = "0.3"
+ratatui = "0.29"
+ropey = "1.6"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.40", features = ["full"] }
+toml = "0.8"
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/agda-hott-studio", dest = "/usr/bin/agda-hott-stdio", mode = "755" },
+    { source = "man/agda-hott-studio.1", dest = "/usr/share/man/man1/agda-hott-studio.1", mode = "644" },
+    { source = "man/agda-hott-tutorial.7", dest = "/usr/share/man/man7/agda-hott-tutorial.7", mode = "644" },
+    { source = "assets/agda-hott-studio.desktop", dest = "/usr/share/applications/agda-hott-studio.desktop", mode = "644" },
+    { source = "assets/agda-hott-studio.svg", dest = "/usr/share/icons/hicolor/scalable/apps/agda-hott-studio.svg", mode = "644" },
+    { source = "assets/agda-mime.xml", dest = "/usr/share/mime/packages/agda-hott-studio.xml", mode = "644" },
+    { source = "README.md", dest = "/usr/share/doc/agda-hott-studio/README.md", mode = "644" },
+    { source = "CONTRIBUTORS", dest = "/usr/share/doc/agda-hott-studio/CONTRIBUTORS", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/agda-hott-studio/LICENSE", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+Agda = "*"
+libxkbcommon = "*"
+mesa-libGL = "*"

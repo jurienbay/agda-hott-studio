@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Agda HoTT Studio
+GenericName=Interactive Theorem Prover
+Comment=Terminal and GUI proof assistant environment for Cubical Agda and HoTT
+Exec=agda-hott-studio --gui %F
+Icon=agda-hott-studio
+Terminal=false
+Categories=Development;Science;Math;IDE;
+MimeType=text/x-agda;
+Keywords=Agda;HoTT;Cubical;Proof;TypeTheory;Physics;
+StartupWMClass=Agda HoTT Studio

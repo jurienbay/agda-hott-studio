@@ -1,0 +1,4 @@
+Cargo.lock
+agda-hott-studio.toml
+*.agda
+/target
