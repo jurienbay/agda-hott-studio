@@ -49,8 +49,49 @@ pub async fn handle_mouse_event(
     }
 
     let editor_right_edge = (term_w.saturating_mul(60)) / 100;
-    let in_editor = mouse.column < editor_right_edge && mouse.row >= 1 && mouse.row + 1 < term_h;
-    let visible_h = term_h.saturating_sub(4) as usize;
+
+    // 0. Pen Scratchpad Drawer (`Alt+D`) mouse/stylus drawing & candidate pills
+    let pad_top = term_h.saturating_sub(12);
+    if app.sketchpad.open
+        && mouse.column < editor_right_edge
+        && mouse.row >= pad_top
+        && mouse.row + 1 < term_h
+    {
+        if mouse.row == pad_top && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
+            let rel_x = mouse.column.saturating_sub(11) as usize;
+            let pill_idx = rel_x / 8;
+            if let Some(sym) = app.sketchpad.pick_candidate(pill_idx) {
+                app.buffers.active_mut().insert_text(sym);
+                sync_goal_under_cursor(app, agda).await?;
+            }
+            return Ok(());
+        }
+
+        let inner_w = editor_right_edge.saturating_sub(2).max(1) as f32;
+        let inner_h = 9.0f32;
+        let nx = (mouse.column.saturating_sub(1) as f32) / inner_w;
+        let ny = (mouse.row.saturating_sub(pad_top + 1) as f32) / inner_h;
+
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left) => {
+                app.sketchpad.push_point(nx, ny, 0.75);
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                app.sketchpad.finish_stroke();
+            }
+            _ => {}
+        }
+        return Ok(());
+    }
+
+    let editor_bottom_edge = if app.sketchpad.open {
+        pad_top
+    } else {
+        term_h.saturating_sub(1)
+    };
+    let in_editor =
+        mouse.column < editor_right_edge && mouse.row >= 1 && mouse.row < editor_bottom_edge;
+    let visible_h = editor_bottom_edge.saturating_sub(3) as usize;
 
     match mouse.kind {
         MouseEventKind::ScrollUp => {
@@ -102,9 +143,9 @@ pub async fn handle_mouse_event(
             if editor_right_edge > 0
                 && mouse.column == editor_right_edge - 1
                 && mouse.row >= 2
-                && mouse.row + 2 < term_h
+                && mouse.row + 1 < editor_bottom_edge
             {
-                let track_h = term_h.saturating_sub(4);
+                let track_h = editor_bottom_edge.saturating_sub(3);
                 let buf = app.buffers.active_mut();
                 let max_scroll = buf.rope.len_lines().saturating_sub(visible_h);
                 let target = scrollbar_track_position(mouse.row, 2, track_h, max_scroll);
@@ -336,6 +377,21 @@ pub async fn handle_key_event(
         return Ok(false);
     }
 
+    // 4b. Quick-pick `1`..`4` when Pen Scratchpad has recognized candidates
+    if app.sketchpad.open
+        && !app.sketchpad.candidates.is_empty()
+        && key.modifiers == KeyModifiers::NONE
+    {
+        if let KeyCode::Char(c @ '1'..='4') = key.code {
+            let idx = (c as usize) - ('1' as usize);
+            if let Some(sym) = app.sketchpad.pick_candidate(idx) {
+                app.buffers.active_mut().insert_text(sym);
+                sync_goal_under_cursor(app, agda).await?;
+                return Ok(false);
+            }
+        }
+    }
+
     // 5. Configured TOML Keybindings
     if let Some(action) = app.keys.resolve(&key) {
         if execute_action(action, app, agda).await? {
@@ -400,7 +456,9 @@ async fn execute_action(
 ) -> Result<bool> {
     match action {
         EditorAction::Quit => {
-            if app.has_unsaved_buffers() && !app.quit_armed {
+            if app.sketchpad.open {
+                app.sketchpad.open = false;
+            } else if app.has_unsaved_buffers() && !app.quit_armed {
                 app.quit_armed = true;
                 app.status_msg = format!(
                     "Unsaved changes! Press {} again to quit, or {} to save.",
@@ -412,6 +470,9 @@ async fn execute_action(
         }
         EditorAction::Help => app.show_help = true,
         EditorAction::About => app.show_about = true,
+        EditorAction::ToggleSketchpad => {
+            app.sketchpad.open = !app.sketchpad.open;
+        }
         EditorAction::Save => {
             app.buffers.active_mut().save()?;
             app.status_msg = "Saved file ✓".into();

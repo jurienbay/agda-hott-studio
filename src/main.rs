@@ -9,6 +9,7 @@ mod history;
 mod input;
 mod outline;
 mod picker;
+mod sketchpad;
 mod span;
 mod switcher;
 mod ui;

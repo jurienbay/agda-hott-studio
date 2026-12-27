@@ -1,4 +1,5 @@
 mod modals;
+mod sketchpad;
 mod syntax;
 
 use crate::agda::{AgdaClient, AgdaEvent};
@@ -313,6 +314,9 @@ impl AgdaGuiApp {
                 self.app.buffers.active_mut().toggle_comment();
                 self.sync_from_rope();
             }
+            EditorAction::ToggleSketchpad => {
+                self.app.sketchpad.open = !self.app.sketchpad.open;
+            }
             EditorAction::GotoDefinition => {
                 self.push_edits_to_rope();
                 let site = {
@@ -547,6 +551,15 @@ impl eframe::App for AgdaGuiApp {
                 if ui.button(format!("📂 Files ({})", self.app.keys.open_switcher)).clicked() {
                     self.execute_action(&ctx, EditorAction::OpenSwitcher);
                 }
+                if ui
+                    .selectable_label(
+                        self.app.sketchpad.open,
+                        format!("✍ Pen Pad ({})", self.app.keys.toggle_sketchpad),
+                    )
+                    .clicked()
+                {
+                    self.app.sketchpad.open = !self.app.sketchpad.open;
+                }
                 if ui.button(format!("❓ Help ({})", self.app.keys.help)).clicked() {
                     self.execute_action(&ctx, EditorAction::Help);
                 }
@@ -611,6 +624,13 @@ impl eframe::App for AgdaGuiApp {
                 self.app.buffers.active(),
                 font_size,
             );
+
+            if self.app.sketchpad.open {
+                if let Some(sym) = sketchpad::render_gui_sketchpad(ui, &mut self.app.sketchpad) {
+                    self.insert_unicode_resolved(sym);
+                }
+                ui.separator();
+            }
 
             egui::ScrollArea::both().show(ui, |ui| {
                 let mut layouter = |ui: &egui::Ui, _buf: &dyn egui::TextBuffer, wrap_width: f32| {

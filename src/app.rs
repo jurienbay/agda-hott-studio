@@ -3,6 +3,7 @@ use crate::buffer::{BufferManager, BufferState};
 use crate::config::KeyBindings;
 use crate::outline::{build_outline_picker, OutlinePicker};
 use crate::switcher::{build_file_switcher, FileSwitcher};
+use crate::sketchpad::PenSketchpad;
 use crate::unicode::UnicodeInput;
 use anyhow::Result;
 use arboard::Clipboard;
@@ -71,6 +72,7 @@ pub struct App {
     pub status_msg: String,
     pub quit_armed: bool,
     pub last_helper_sig: Option<String>,
+    pub sketchpad: crate::sketchpad::PenSketchpad,
 }
 
 impl App {
@@ -99,6 +101,7 @@ impl App {
             status_msg,
             quit_armed: false,
             last_helper_sig: None,
+            sketchpad: PenSketchpad::new(),
         })
     }
 

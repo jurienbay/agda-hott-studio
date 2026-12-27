@@ -4,8 +4,10 @@ use crate::app::App;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Margin, Position, Rect},
     style::{Color, Modifier, Style},
+    symbols::Marker,
     text::{Line, Span},
     widgets::{
+        canvas::{Canvas, Line as CanvasLine},
         Block, Borders, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap,
     },
     Frame,
@@ -17,9 +19,20 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
         .constraints([Constraint::Min(1), Constraint::Length(1)])
         .split(f.area());
 
+    let (editor_pct, side_pct) = if app.keys.font_size >= 18.0 {
+        (55, 45)
+    } else if app.keys.font_size <= 12.0 {
+        (68, 32)
+    } else {
+        (60, 40)
+    };
+
     let cols = Layout::default()
         .direction(Direction::Horizontal)
-        .constraints([Constraint::Percentage(60), Constraint::Percentage(40)])
+        .constraints([
+            Constraint::Percentage(editor_pct),
+            Constraint::Percentage(side_pct),
+        ])
         .split(root[0]);
 
     let left = Layout::default()
@@ -33,7 +46,19 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
         .split(cols[1]);
 
     draw_buffer_tabs(f, app, left[0]);
-    draw_editor_pane(f, app, left[1]);
+
+    let editor_area = if app.sketchpad.open {
+        let editor_split = Layout::default()
+            .direction(Direction::Vertical)
+            .constraints([Constraint::Min(5), Constraint::Length(11)])
+            .split(left[1]);
+        draw_editor_pane(f, app, editor_split[0]);
+        draw_tui_sketchpad(f, app, editor_split[1]);
+        editor_split[0]
+    } else {
+        draw_editor_pane(f, app, left[1]);
+        left[1]
+    };
 
     // Top-Right: Goal & Cubical Boundaries + Scrollbar
     let goal_title = if app.goal_scroll > 0 {
@@ -98,7 +123,7 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
         .unwrap_or(&app.unicode);
 
     if active_unicode.is_active() {
-        modals::draw_unicode_popup(f, active_unicode, left[1]);
+        modals::draw_unicode_popup(f, active_unicode, editor_area);
     }
     if let Some(ref mut outline) = app.outline {
         modals::draw_outline_modal(f, outline, f.area());
@@ -115,7 +140,7 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
 }
 
 fn draw_buffer_tabs(f: &mut Frame, app: &App, area: Rect) {
-    let mut spans = Vec::with_capacity(app.buffers.buffers.len() * 2);
+    let mut spans = Vec::with_capacity(app.buffers.buffers.len() * 2 + 2);
     for (idx, buf) in app.buffers.buffers.iter().enumerate() {
         let is_active = idx == app.buffers.active_idx;
         let dirty = if buf.dirty { "*" } else { "" };
@@ -135,6 +160,22 @@ fn draw_buffer_tabs(f: &mut Frame, app: &App, area: Rect) {
         ));
         spans.push(Span::styled(" ", Style::default()));
     }
+
+    let pad_style = if app.sketchpad.open {
+        Style::default()
+            .fg(Color::Black)
+            .bg(Color::LightCyan)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default()
+            .fg(Color::LightCyan)
+            .bg(Color::Rgb(24, 28, 36))
+    };
+    spans.push(Span::styled(
+        format!(" [✍ Pad ({})] ", app.keys.toggle_sketchpad),
+        pad_style,
+    ));
+
     f.render_widget(
         Paragraph::new(Line::from(spans)).style(Style::default().bg(Color::Rgb(16, 18, 24))),
         area,
@@ -198,7 +239,8 @@ fn draw_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_editor_pane(f: &mut Frame, app: &mut App, area: Rect) {
-    let gutter_width: u16 = 6;
+    let compact = app.keys.font_size <= 12.0;
+    let gutter_width: u16 = if compact { 4 } else { 6 };
     let inner_height = area.height.saturating_sub(2) as usize;
     let viewport_width = area.width.saturating_sub(2 + gutter_width) as usize;
 
@@ -229,7 +271,12 @@ fn draw_editor_pane(f: &mut Frame, app: &mut App, area: Rect) {
             Style::default()
         };
 
-        let mut spans = vec![Span::styled(format!("{:>4} │", idx + 1), num_style)];
+        let line_num = if compact {
+            format!("{:>3}│", idx + 1)
+        } else {
+            format!("{:>4} │", idx + 1)
+        };
+        let mut spans = vec![Span::styled(line_num, num_style)];
         spans.extend(style_line_window(
             app,
             clean,
@@ -407,4 +454,66 @@ fn style_line_window(
         spans.push(Span::styled(text, cur_style));
     }
     spans
+}
+
+fn draw_tui_sketchpad(f: &mut Frame, app: &App, area: Rect) {
+    let mut title_spans = vec![Span::styled(
+        " ✍ Pen Pad ",
+        Style::default()
+            .fg(Color::LightCyan)
+            .add_modifier(Modifier::BOLD),
+    )];
+
+    if app.sketchpad.candidates.is_empty() {
+        title_spans.push(Span::styled(
+            "(drag stylus/mouse to draw; Esc to close) ",
+            Style::default().fg(Color::DarkGray),
+        ));
+    } else {
+        for (i, &(sym, _name, _dist)) in app.sketchpad.candidates.iter().enumerate() {
+            title_spans.push(Span::styled(
+                format!(" [{}: {}] ", i + 1, sym),
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            title_spans.push(Span::raw(" "));
+        }
+    }
+
+    let canvas = Canvas::default()
+        .block(
+            Block::default()
+                .title(Line::from(title_spans))
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(Color::LightCyan)),
+        )
+        .marker(Marker::Braille)
+        .x_bounds([0.0, 1.0])
+        .y_bounds([0.0, 1.0])
+        .paint(|ctx| {
+            for stroke in &app.sketchpad.strokes {
+                for win in stroke.windows(2) {
+                    ctx.draw(&CanvasLine {
+                        x1: win[0].x as f64,
+                        y1: (1.0 - win[0].y) as f64,
+                        x2: win[1].x as f64,
+                        y2: (1.0 - win[1].y) as f64,
+                        color: Color::LightCyan,
+                    });
+                }
+            }
+            for win in app.sketchpad.active_stroke.windows(2) {
+                ctx.draw(&CanvasLine {
+                    x1: win[0].x as f64,
+                    y1: (1.0 - win[0].y) as f64,
+                    x2: win[1].x as f64,
+                    y2: (1.0 - win[1].y) as f64,
+                    color: Color::Yellow,
+                });
+            }
+        });
+
+    f.render_widget(canvas, area);
 }

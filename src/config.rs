@@ -17,6 +17,7 @@ pub enum EditorAction {
     InsertHole,
     DeleteLine,
     ToggleComment,
+    ToggleSketchpad,
     OpenSwitcher,
     CloseBuffer,
     PrevBuffer,
@@ -53,6 +54,7 @@ pub struct KeyBindings {
     pub insert_hole: String,
     pub delete_line: String,
     pub toggle_comment: String,
+    pub toggle_sketchpad: String,
     pub open_switcher: String,
     pub close_buffer: String,
     pub prev_buffer: String,
@@ -90,6 +92,7 @@ impl Default for KeyBindings {
             insert_hole: "Ctrl+b".into(),
             delete_line: "Ctrl+k".into(),
             toggle_comment: "Ctrl+/".into(),
+            toggle_sketchpad: "Alt+d".into(),
             open_switcher: "Ctrl+p".into(),
             close_buffer: "Ctrl+w".into(),
             prev_buffer: "Alt+Left".into(),
@@ -146,7 +149,7 @@ impl KeyBindings {
         defaults
     }
 
-    fn entries(&self) -> [(&str, EditorAction); 31] {
+    fn entries(&self) -> [(&str, EditorAction); 32] {
         [
             (&self.quit, EditorAction::Quit),
             (&self.help, EditorAction::Help),
@@ -159,6 +162,7 @@ impl KeyBindings {
             (&self.insert_hole, EditorAction::InsertHole),
             (&self.delete_line, EditorAction::DeleteLine),
             (&self.toggle_comment, EditorAction::ToggleComment),
+            (&self.toggle_sketchpad, EditorAction::ToggleSketchpad),
             (&self.open_switcher, EditorAction::OpenSwitcher),
             (&self.close_buffer, EditorAction::CloseBuffer),
             (&self.prev_buffer, EditorAction::PrevBuffer),
