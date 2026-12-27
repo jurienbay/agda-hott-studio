@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{{ page.title | default: site.title }}</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource/iosevka@5/index.css" />
+  <link rel="stylesheet" href="{{ '/assets/style.css' | relative_url }}" />
+</head>
+<body>
+  <header class="hott-header">
+    <nav class="hott-nav">
+      <a class="brand" href="{{ '/' | relative_url }}">
+        <span class="badge-u">𝒰</span> Agda HoTT Studio
+      </a>
+      <div class="nav-links">
+        <a href="{{ '/' | relative_url }}">Overview</a>
+        <a href="{{ '/guide' | relative_url }}">Cubical &amp; HoTT Guide</a>
+        <a href="{{ '/keybindings' | relative_url }}">Keybindings &amp; Unicode</a>
+      </div>
+    </nav>
+    <div class="interval-bar" aria-hidden="true">
+      <span class="endpoint">i₀</span>
+      <span class="homotopy-wire">─── p : Loki ≃ Torus ───</span>
+      <span class="endpoint">i₁</span>
+    </div>
+  </header>
+
+  <main class="hott-container">
+    {{ content }}
+  </main>
+
+  <footer class="hott-footer">
+    <p>
+      <code>{-# OPTIONS --cubical --guardedness #-}</code> &bull;
+      <code>♭ ⊣ id ⊣ ♯</code> &bull;
+      Released under the AGPL License
+    </p>
+  </footer>
+  <script src="{{ '/assets/agda-highlight.js' | relative_url }}"></script>
+</body>
+</html>
