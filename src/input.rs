@@ -1,5 +1,5 @@
 use crate::agda::AgdaClient;
-use crate::app::{App, PromptKind};
+use crate::app::{App, AppEffect, PromptKind};
 use crate::config::EditorAction;
 use crate::switcher::resolve_switcher_target;
 use anyhow::Result;
@@ -454,174 +454,19 @@ async fn execute_action(
     app: &mut App,
     agda: &mut AgdaClient,
 ) -> Result<bool> {
-    match action {
-        EditorAction::Quit => {
-            if app.sketchpad.open {
-                app.sketchpad.open = false;
-            } else if app.has_unsaved_buffers() && !app.quit_armed {
-                app.quit_armed = true;
-                app.status_msg = format!(
-                    "Unsaved changes! Press {} again to quit, or {} to save.",
-                    app.keys.quit, app.keys.save
-                );
-            } else {
-                return Ok(true);
+    if let Some(effect) = app.perform_action(action)? {
+        match effect {
+            AppEffect::Quit => return Ok(true),
+            AppEffect::Load => agda.load().await?,
+            AppEffect::Abort => agda.abort().await?,
+            AppEffect::SwitchFile(path) => switch_agda_target(agda, app, path).await?,
+            AppEffect::WhyInScope { name, goal_id } => agda.why_in_scope(&name, goal_id).await?,
+            AppEffect::HelperFunction { goal_id, expr } => {
+                agda.helper_function(goal_id, &expr).await?;
             }
-        }
-        EditorAction::Help => app.show_help = true,
-        EditorAction::About => app.show_about = true,
-        EditorAction::ToggleSketchpad => {
-            app.sketchpad.open = !app.sketchpad.open;
-        }
-        EditorAction::Save => {
-            app.buffers.active_mut().save()?;
-            app.status_msg = "Saved file ✓".into();
-        }
-        EditorAction::Load => {
-            app.buffers.active_mut().save()?;
-            app.status_msg = "Typechecking...".into();
-            agda.load().await?;
-        }
-        EditorAction::Abort => {
-            app.status_msg = "Aborting Agda command...".into();
-            agda.abort().await?;
-        }
-        EditorAction::WhyInScope => {
-            let active_goal = app.buffers.active().goals.active_goal_id;
-            if let Some(ident) = app.buffers.active().identifier_at_cursor() {
-                agda.why_in_scope(&ident, active_goal).await?;
-            } else {
-                app.status_msg = "Place cursor on a symbol before querying scope.".into();
-            }
-        }
-        EditorAction::ToggleComment => {
-            app.buffers.active_mut().toggle_comment();
-        }
-        EditorAction::GotoDefinition => {
-            let site = {
-                let buf = app.buffers.active();
-                buf.highlighter.definition_at(buf.cursor_char).cloned()
-            };
-            if let Some(site) = site {
-                if app.buffers.active().dirty {
-                    app.buffers.active_mut().save()?;
-                }
-                match app.buffers.open_or_switch(site.filepath) {
-                    Ok(opened) => {
-                        let buf = app.buffers.active_mut();
-                        buf.selection_anchor = None;
-                        buf.cursor_char = site.char_offset.min(buf.rope.len_chars());
-                        buf.h_scroll = 0;
-                        buf.sync_preferred_col();
-                        switch_agda_target(agda, app, opened).await?;
-                    }
-                    Err(e) => app.scratch_display = format!("Definition open error:\n{}", e),
-                }
-            } else {
-                app.status_msg =
-                    format!("No definition under cursor (load with {} first).", app.keys.load);
-            }
-        }
-        EditorAction::InsertHole => app.insert_hole(),
-        EditorAction::DeleteLine => app.buffers.active_mut().delete_line(),
-        EditorAction::OpenSwitcher => app.open_switcher(),
-        EditorAction::CloseBuffer => match app.buffers.close_active()? {
-            Some(next) => switch_agda_target(agda, app, next).await?,
-            None => app.status_msg = "Cannot close the last open buffer.".into(),
-        },
-        EditorAction::PrevBuffer | EditorAction::NextBuffer => {
-            if app.buffers.buffers.len() > 1 {
-                if app.buffers.active().dirty {
-                    app.buffers.active_mut().save()?;
-                }
-                let delta = if action == EditorAction::PrevBuffer { -1 } else { 1 };
-                if let Some(target) = app.buffers.cycle(delta) {
-                    switch_agda_target(agda, app, target).await?;
-                }
-            }
-        }
-        EditorAction::OpenOutline => app.open_outline(),
-        EditorAction::Undo => {
-            if app.buffers.active_mut().undo() {
-                app.status_msg = "Undo ✓ (reloading Agda...)".into();
-                app.buffers.active_mut().save()?;
-                agda.load().await?;
-            } else {
-                app.status_msg = "Nothing to undo.".into();
-            }
-        }
-        EditorAction::Redo => {
-            if app.buffers.active_mut().redo() {
-                app.status_msg = "Redo ✓ (reloading Agda...)".into();
-                app.buffers.active_mut().save()?;
-                agda.load().await?;
-            } else {
-                app.status_msg = "Nothing to redo.".into();
-            }
-        }
-        EditorAction::PromptNormalize => app.open_prompt(PromptKind::Normalize),
-        EditorAction::PromptInferType => app.open_prompt(PromptKind::InferType),
-        EditorAction::HelperFunction
-        | EditorAction::AutoProof
-        | EditorAction::Refine
-        | EditorAction::CaseSplit => {
-            let goal = {
-                let buf = app.buffers.active();
-                buf.goals
-                    .goal_at(buf.cursor_char)
-                    .map(|g| (g.id, g.inner_text(&buf.rope)))
-            };
-            let Some((goal_id, inner)) = goal else {
-                app.status_msg = "Move cursor inside a {! !} hole first.".into();
-                return Ok(false);
-            };
-            match action {
-                EditorAction::HelperFunction => {
-                    if inner.is_empty() {
-                        app.status_msg = "Type helper call inside {! helper args !} first.".into();
-                    } else {
-                        app.buffers.active_mut().save()?;
-                        agda.helper_function(goal_id, &inner).await?;
-                    }
-                }
-                EditorAction::AutoProof => {
-                    app.buffers.active_mut().save()?;
-                    app.status_msg = format!("Searching proof for ?{}...", goal_id);
-                    agda.auto_one(goal_id, &inner).await?;
-                }
-                EditorAction::Refine => {
-                    app.buffers.active_mut().save()?;
-                    agda.refine(goal_id, &inner).await?;
-                }
-                EditorAction::CaseSplit => {
-                    if inner.is_empty() {
-                        app.status_msg = "Type variable name inside {! var !} first.".into();
-                    } else {
-                        app.buffers.active_mut().save()?;
-                        agda.case_split(goal_id, &inner).await?;
-                    }
-                }
-                _ => unreachable!(),
-            }
-        }
-        EditorAction::InsertHelper => {
-            if app.insert_helper_above_current_decl() {
-                app.buffers.active_mut().save()?;
-                agda.load().await?;
-            }
-        }
-        EditorAction::Copy => app.copy_selection(),
-        EditorAction::Cut => app.cut_selection(),
-        EditorAction::Paste => app.paste_clipboard(),
-        EditorAction::ScrollGoalUp => app.goal_scroll = app.goal_scroll.saturating_sub(2),
-        EditorAction::ScrollGoalDown => app.goal_scroll = app.goal_scroll.saturating_add(2),
-        EditorAction::NextGoal => {
-            let buf = app.buffers.active_mut();
-            buf.selection_anchor = None;
-            if let Some(pos) = buf.goals.next_goal_cursor(buf.cursor_char) {
-                buf.cursor_char = pos;
-                buf.sync_preferred_col();
-            }
+            AppEffect::AutoProof { goal_id, hints } => agda.auto_one(goal_id, &hints).await?,
+            AppEffect::Refine { goal_id, expr } => agda.refine(goal_id, &expr).await?,
+            AppEffect::CaseSplit { goal_id, var } => agda.case_split(goal_id, &var).await?,
         }
     }
     Ok(false)

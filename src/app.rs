@@ -1,6 +1,6 @@
 use crate::agda::AgdaEvent;
 use crate::buffer::{BufferManager, BufferState};
-use crate::config::KeyBindings;
+use crate::config::{EditorAction, KeyBindings};
 use crate::outline::{build_outline_picker, OutlinePicker};
 use crate::switcher::{build_file_switcher, FileSwitcher};
 use crate::sketchpad::PenSketchpad;
@@ -53,6 +53,18 @@ impl CommandPrompt {
             PromptKind::InferType => "Infer type of",
         }
     }
+}
+
+pub enum AppEffect {
+    Quit,
+    Load,
+    Abort,
+    SwitchFile(PathBuf),
+    WhyInScope { name: String, goal_id: Option<usize> },
+    HelperFunction { goal_id: usize, expr: String },
+    AutoProof { goal_id: usize, hints: String },
+    Refine { goal_id: usize, expr: String },
+    CaseSplit { goal_id: usize, var: String },
 }
 
 pub struct App {
@@ -355,5 +367,181 @@ impl App {
             }
         }
         None
+    }
+
+    /// Executes a frontend-agnostic editor action and returns any backend Agda/window effect.
+    pub fn perform_action(&mut self, action: EditorAction) -> Result<Option<AppEffect>> {
+        if action != EditorAction::Quit {
+            self.quit_armed = false;
+        }
+
+        match action {
+            EditorAction::Quit => {
+                if self.show_about {
+                    self.show_about = false;
+                } else if self.show_help {
+                    self.show_help = false;
+                } else if self.sketchpad.open {
+                    self.sketchpad.open = false;
+                } else if self.has_unsaved_buffers() && !self.quit_armed {
+                    self.quit_armed = true;
+                    self.status_msg = format!(
+                        "Unsaved changes! Press {} again to quit, or {} to save.",
+                        self.keys.quit, self.keys.save
+                    );
+                } else {
+                    return Ok(Some(AppEffect::Quit));
+                }
+            }
+            EditorAction::Help => self.show_help = !self.show_help,
+            EditorAction::About => self.show_about = !self.show_about,
+            EditorAction::ToggleSketchpad => self.sketchpad.open = !self.sketchpad.open,
+            EditorAction::Save => {
+                self.buffers.active_mut().save()?;
+                self.status_msg = "Saved file ✓".into();
+            }
+            EditorAction::Load => {
+                self.buffers.active_mut().save()?;
+                self.status_msg = "Typechecking...".into();
+                return Ok(Some(AppEffect::Load));
+            }
+            EditorAction::Abort => {
+                self.status_msg = "Aborting Agda command...".into();
+                return Ok(Some(AppEffect::Abort));
+            }
+            EditorAction::WhyInScope => {
+                let goal_id = self.buffers.active().goals.active_goal_id;
+                if let Some(name) = self.buffers.active().identifier_at_cursor() {
+                    return Ok(Some(AppEffect::WhyInScope { name, goal_id }));
+                }
+                self.status_msg = "Place cursor on a symbol before querying scope.".into();
+            }
+            EditorAction::ToggleComment => self.buffers.active_mut().toggle_comment(),
+            EditorAction::GotoDefinition => {
+                let site = {
+                    let buf = self.buffers.active();
+                    buf.highlighter.definition_at(buf.cursor_char).cloned()
+                };
+                if let Some(site) = site {
+                    if self.buffers.active().dirty {
+                        self.buffers.active_mut().save()?;
+                    }
+                    match self.buffers.open_or_switch(site.filepath) {
+                        Ok(opened) => {
+                            let buf = self.buffers.active_mut();
+                            buf.selection_anchor = None;
+                            buf.cursor_char = site.char_offset.min(buf.rope.len_chars());
+                            buf.h_scroll = 0;
+                            buf.sync_preferred_col();
+                            return Ok(Some(AppEffect::SwitchFile(opened)));
+                        }
+                        Err(e) => self.scratch_display = format!("Definition open error:\n{}", e),
+                    }
+                } else {
+                    self.status_msg = format!(
+                        "No definition under cursor (load with {} first).",
+                        self.keys.load
+                    );
+                }
+            }
+            EditorAction::InsertHole => self.insert_hole(),
+            EditorAction::DeleteLine => self.buffers.active_mut().delete_line(),
+            EditorAction::OpenSwitcher => self.open_switcher(),
+            EditorAction::CloseBuffer => match self.buffers.close_active()? {
+                Some(next) => return Ok(Some(AppEffect::SwitchFile(next))),
+                None => self.status_msg = "Cannot close the last open buffer.".into(),
+            },
+            EditorAction::PrevBuffer | EditorAction::NextBuffer => {
+                if self.buffers.buffers.len() > 1 {
+                    if self.buffers.active().dirty {
+                        self.buffers.active_mut().save()?;
+                    }
+                    let delta = if action == EditorAction::PrevBuffer { -1 } else { 1 };
+                    if let Some(target) = self.buffers.cycle(delta) {
+                        return Ok(Some(AppEffect::SwitchFile(target)));
+                    }
+                }
+            }
+            EditorAction::OpenOutline => self.open_outline(),
+            EditorAction::Undo => {
+                if self.buffers.active_mut().undo() {
+                    self.status_msg = "Undo ✓ (reloading Agda...)".into();
+                    self.buffers.active_mut().save()?;
+                    return Ok(Some(AppEffect::Load));
+                }
+                self.status_msg = "Nothing to undo.".into();
+            }
+            EditorAction::Redo => {
+                if self.buffers.active_mut().redo() {
+                    self.status_msg = "Redo ✓ (reloading Agda...)".into();
+                    self.buffers.active_mut().save()?;
+                    return Ok(Some(AppEffect::Load));
+                }
+                self.status_msg = "Nothing to redo.".into();
+            }
+            EditorAction::PromptNormalize => self.open_prompt(PromptKind::Normalize),
+            EditorAction::PromptInferType => self.open_prompt(PromptKind::InferType),
+            EditorAction::HelperFunction
+            | EditorAction::AutoProof
+            | EditorAction::Refine
+            | EditorAction::CaseSplit => {
+                let goal = {
+                    let buf = self.buffers.active();
+                    buf.goals
+                        .goal_at(buf.cursor_char)
+                        .map(|g| (g.id, g.inner_text(&buf.rope)))
+                };
+                let Some((goal_id, inner)) = goal else {
+                    self.status_msg = "Move cursor inside a {! !} hole first.".into();
+                    return Ok(None);
+                };
+                match action {
+                    EditorAction::HelperFunction if inner.is_empty() => {
+                        self.status_msg = "Type helper call inside {! helper args !} first.".into();
+                    }
+                    EditorAction::CaseSplit if inner.is_empty() => {
+                        self.status_msg = "Type variable name inside {! var !} first.".into();
+                    }
+                    EditorAction::HelperFunction => {
+                        self.buffers.active_mut().save()?;
+                        return Ok(Some(AppEffect::HelperFunction { goal_id, expr: inner }));
+                    }
+                    EditorAction::AutoProof => {
+                        self.buffers.active_mut().save()?;
+                        self.status_msg = format!("Searching proof for ?{}...", goal_id);
+                        return Ok(Some(AppEffect::AutoProof { goal_id, hints: inner }));
+                    }
+                    EditorAction::Refine => {
+                        self.buffers.active_mut().save()?;
+                        return Ok(Some(AppEffect::Refine { goal_id, expr: inner }));
+                    }
+                    EditorAction::CaseSplit => {
+                        self.buffers.active_mut().save()?;
+                        return Ok(Some(AppEffect::CaseSplit { goal_id, var: inner }));
+                    }
+                    _ => unreachable!(),
+                }
+            }
+            EditorAction::InsertHelper => {
+                if self.insert_helper_above_current_decl() {
+                    self.buffers.active_mut().save()?;
+                    return Ok(Some(AppEffect::Load));
+                }
+            }
+            EditorAction::Copy => self.copy_selection(),
+            EditorAction::Cut => self.cut_selection(),
+            EditorAction::Paste => self.paste_clipboard(),
+            EditorAction::ScrollGoalUp => self.goal_scroll = self.goal_scroll.saturating_sub(2),
+            EditorAction::ScrollGoalDown => self.goal_scroll = self.goal_scroll.saturating_add(2),
+            EditorAction::NextGoal => {
+                let buf = self.buffers.active_mut();
+                buf.selection_anchor = None;
+                if let Some(pos) = buf.goals.next_goal_cursor(buf.cursor_char) {
+                    buf.cursor_char = pos;
+                    buf.sync_preferred_col();
+                }
+            }
+        }
+        Ok(None)
     }
 }
