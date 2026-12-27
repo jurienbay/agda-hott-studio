@@ -359,18 +359,19 @@ fn style_line_window(
     if len == 0 || viewport_width == 0 {
         return vec![Span::styled(String::new(), base_style)];
     }
+
     let line_end = line_start + len;
     let buf = app.buffers.active();
     let mut styles = vec![base_style; len];
 
     // 1. Semantic syntax highlighting
-    for hl in &buf.highlighter.spans {
-        if hl.range.end <= line_start {
-            continue;
-        }
-        if hl.range.start >= line_end {
-            break;
-        }
+    for hl in buf
+        .highlighter
+        .spans
+        .iter()
+        .skip_while(|hl| hl.range.end <= line_start)
+        .take_while(|hl| hl.range.start < line_end)
+    {
         let s = hl.range.start.saturating_sub(line_start);
         let e = (hl.range.end - line_start).min(len);
         for st in &mut styles[s..e] {
@@ -387,9 +388,7 @@ fn style_line_window(
                 .fg(Color::White)
                 .bg(Color::Rgb(58, 82, 128))
                 .add_modifier(Modifier::BOLD);
-            for st in &mut styles[s..e] {
-                *st = sel_style;
-            }
+            styles[s..e].fill(sel_style);
         }
     }
 
@@ -403,13 +402,13 @@ fn style_line_window(
         .bg(Color::Rgb(22, 48, 62))
         .add_modifier(Modifier::BOLD);
 
-    for goal in &buf.goals.goals {
-        if goal.range.end <= line_start {
-            continue;
-        }
-        if goal.range.start >= line_end {
-            break;
-        }
+    for goal in buf
+        .goals
+        .goals
+        .iter()
+        .skip_while(|g| g.range.end <= line_start)
+        .take_while(|g| g.range.start < line_end)
+    {
         let s = goal.range.start.saturating_sub(line_start);
         let e = (goal.range.end - line_start).min(len);
         let g_style = if buf.goals.active_goal_id == Some(goal.id) {
@@ -417,43 +416,37 @@ fn style_line_window(
         } else {
             inactive_goal
         };
-        for st in &mut styles[s..e] {
-            *st = g_style;
-        }
+        styles[s..e].fill(g_style);
     }
 
-    // 4. Expand tabs and slice to horizontal viewport window
-    let mut cells = Vec::with_capacity(len);
-    for (ch, st) in clean_line.chars().zip(styles) {
-        if ch == '\t' {
-            cells.extend([(' ', st); 4]);
-        } else {
-            cells.push((ch, st));
-        }
-    }
+    // 4. Expand tabs and slice to horizontal viewport window without panicking
+    let cells: Vec<(char, Style)> = clean_line
+        .chars()
+        .zip(styles)
+        .flat_map(|(ch, st)| {
+            let count = if ch == '\t' { 4 } else { 1 };
+            let glyph = if ch == '\t' { ' ' } else { ch };
+            std::iter::repeat_n((glyph, st), count)
+        })
+        .collect();
 
-    let window = &cells[h_scroll.min(cells.len())..(h_scroll + viewport_width).min(cells.len())];
+    let start = h_scroll.min(cells.len());
+    let end = (start + viewport_width).min(cells.len());
+    let window = cells.get(start..end).unwrap_or_default();
+
     if window.is_empty() {
         return vec![Span::styled(String::new(), base_style)];
     }
 
-    // 5. Merge consecutive cells sharing the same style into spans
-    let mut spans = Vec::new();
-    let mut text = String::new();
-    let mut cur_style = window[0].1;
-    for &(ch, st) in window {
-        if st == cur_style {
-            text.push(ch);
-        } else {
-            spans.push(Span::styled(std::mem::take(&mut text), cur_style));
-            cur_style = st;
-            text.push(ch);
-        }
-    }
-    if !text.is_empty() {
-        spans.push(Span::styled(text, cur_style));
-    }
-    spans
+    // 5. Group consecutive cells sharing the same style via `chunk_by`
+    window
+        .chunk_by(|a, b| a.1 == b.1)
+        .filter_map(|run| {
+            let &(_, style) = run.first()?;
+            let text: String = run.iter().map(|&(ch, _)| ch).collect();
+            Some(Span::styled(text, style))
+        })
+        .collect()
 }
 
 fn draw_tui_sketchpad(f: &mut Frame, app: &App, area: Rect) {
