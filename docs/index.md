@@ -11,6 +11,7 @@ title: Agda HoTT Studio
   </p>
   <p>
     <a href="guide"><strong>Interactive HoTT Guide</strong></a> &bull;
+    <a href="examples/"><strong>Examples</strong></a> &bull;
     <a href="keybindings"><strong>Keybindings &amp; Unicode</strong></a>
   </p>
 </div>

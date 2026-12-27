@@ -67,11 +67,39 @@
       .join("\n");
   }
 
+  function attachCopyButton(pre, rawText) {
+    pre.classList.add("code-block-wrap");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "copy-code-btn";
+    btn.textContent = "Copy";
+    btn.setAttribute("aria-label", "Copy code to clipboard");
+
+    btn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(rawText);
+        btn.textContent = "Copied ✓";
+        btn.classList.add("copied");
+      } catch {
+        btn.textContent = "Failed";
+      }
+      setTimeout(() => {
+        btn.textContent = "Copy";
+        btn.classList.remove("copied");
+      }, 1600);
+    });
+
+    pre.appendChild(btn);
+  }
+
   document.addEventListener("DOMContentLoaded", () => {
-    document
-      .querySelectorAll("pre code.language-agda, pre code.agda")
-      .forEach((block) => {
-        block.innerHTML = highlightAgda(block.textContent || "");
-      });
+    document.querySelectorAll("pre").forEach((pre) => {
+      const code = pre.querySelector("code");
+      const rawText = (code ? code.textContent : pre.textContent) || "";
+      if (code && (code.classList.contains("language-agda") || code.classList.contains("agda"))) {
+        code.innerHTML = highlightAgda(rawText);
+      }
+      attachCopyButton(pre, rawText);
+    });
   });
 })();

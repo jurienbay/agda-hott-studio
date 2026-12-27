@@ -1,4 +1,5 @@
 Cargo.lock
 agda-hott-studio.toml
-*.agda
 /target
+docs/examples.md
+docs/examples/

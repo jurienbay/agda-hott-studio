@@ -5,6 +5,7 @@ on:
     branches: ["master"]
     paths:
       - "docs/**"
+      - "examples/**"
       - "assets/agda-hott-studio.svg"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -27,8 +28,44 @@ jobs:
 
       - name: Sync SVG asset into docs
         run: |
-          mkdir -p docs/assets
+          mkdir -p docs/assets docs/examples
           cp assets/agda-hott-studio.svg docs/assets/agda-hott-studio.svg
+          cp examples/*.agda docs/examples/
+
+          python3 - << 'EOF'
+          import glob, os
+
+          lines = [
+              "---",
+              "layout: default",
+              "title: Cubical Agda & HoTT Examples",
+              "permalink: /examples/",
+              "---",
+              "",
+              '<p><a href="../">&larr; Back to Home</a></p>',
+              "",
+              "# Cubical Agda &amp; HoTT Examples",
+              "",
+              "Open any example locally with <code>cargo run -- --gui examples/&lt;File&gt;.agda</code> or download the raw <code>.agda</code> file below.",
+              "",
+          ]
+
+          for path in sorted(glob.glob("examples/*.agda")):
+              name = os.path.basename(path)
+              code = open(path, encoding="utf-8").read().rstrip()
+              lines += [
+                  f"## <code>{name}</code>",
+                  "",
+                  f'<p><a href="{name}" download>⬇ Download <code>{name}</code></a></p>',
+                  "",
+                  "````agda",
+                  code,
+                  "````",
+                  "",
+              ]
+
+          open("docs/examples.md", "w", encoding="utf-8").write("\n".join(lines) + "\n")
+          EOF
 
       - name: Setup Pages
         uses: actions/configure-pages@v5

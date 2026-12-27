@@ -255,3 +255,36 @@ li strong {
   padding: 0.05rem 0.3rem;
   border-radius: 4px;
 }
+
+/* One-click Copy Code Button */
+pre.code-block-wrap {
+  position: relative;
+  padding-top: 2.1rem;
+}
+
+.copy-code-btn {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.55rem;
+  background: var(--surface-alt);
+  color: var(--cyan);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.2rem 0.6rem;
+  font-family: "Iosevka", "Iosevka Web", monospace;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.copy-code-btn:hover {
+  background: rgba(137, 220, 235, 0.16);
+  border-color: var(--cyan);
+}
+
+.copy-code-btn.copied {
+  color: #12161e;
+  background: var(--green);
+  border-color: var(--green);
+}
