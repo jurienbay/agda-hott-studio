@@ -38,3 +38,20 @@ assets = [
 Agda = "*"
 libxkbcommon = "*"
 mesa-libGL = "*"
+
+[package.metadata.deb]
+maintainer = "Nobody nobody@example.com"
+depends = "$auto"
+section = "science"
+priority = "optional"
+assets = [
+    [ "target/release/agda-hott-studio", "/usr/bin/agda-hott-studio", "755" ],
+    [ "man/agda-hott-studio.1", "/usr/share/man/man1/agda-hott-studio.1", "644" ],
+    [ "man/agda-hott-tutorial.7", "/usr/share/man/man7/agda-hott-tutorial.7", "644" ],
+    [ "assets/agda-hott-studio.desktop", "/usr/share/applications/agda-hott-studio.desktop", "644" ],
+    [ "assets/agda-hott-studio.svg", "/usr/share/icons/hicolor/scalable/apps/agda-hott-studio.svg", "644" ],
+    [ "assets/agda-mime.xml", "/usr/share/mime/packages/agda-hott-studio.xml", "644" ],
+    [ "README.md", "/usr/share/doc/agda-hott-studio/README.md", "644" ],
+    [ "CONTRIBUTORS", "/usr/share/doc/agda-hott-studio/CONTRIBUTORS", "644" ],
+    [ "LICENSE", "/usr/share/licenses/agda-hott-studio/LICENSE", "644" ],
+]
