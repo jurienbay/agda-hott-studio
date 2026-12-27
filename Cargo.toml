@@ -23,7 +23,7 @@ toml = "1.2"
 
 [package.metadata.generate-rpm]
 assets = [
-    { source = "target/release/agda-hott-studio", dest = "/usr/bin/agda-hott-stdio", mode = "755" },
+    { source = "target/release/agda-hott-studio", dest = "/usr/bin/agda-hott-studio", mode = "755" },
     { source = "man/agda-hott-studio.1", dest = "/usr/share/man/man1/agda-hott-studio.1", mode = "644" },
     { source = "man/agda-hott-tutorial.7", dest = "/usr/share/man/man7/agda-hott-tutorial.7", mode = "644" },
     { source = "assets/agda-hott-studio.desktop", dest = "/usr/share/applications/agda-hott-studio.desktop", mode = "644" },
