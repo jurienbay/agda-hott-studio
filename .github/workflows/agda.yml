@@ -1,0 +1,65 @@
+name: Type-check HoTT Mini-Lectures
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck:
+    name: Check Agda Modules
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Agda
+        id: setup-agda
+        uses: agda/agda-setup-action@v1
+        with:
+          agda-version: '2.8.0'
+
+      - name: Clone agda/cubical
+        uses: actions/checkout@v4
+        with:
+          repository: agda/cubical
+          ref: master
+          path: .ci/cubical
+
+      - name: Register cubical and project libraries
+        run: |
+          mkdir -p "${{ steps.setup-agda.outputs.agda-dir }}"
+          echo "${{ github.workspace }}/.ci/cubical/cubical.agda-lib" >> "${{ steps.setup-agda.outputs.agda-dir }}/libraries"
+          echo "${{ github.workspace }}/docs/lectures/hott-mini-lectures.agda-lib" >> "${{ steps.setup-agda.outputs.agda-dir }}/libraries"
+
+      - name: Cache compiled Agda interface files (.agdai)
+        uses: actions/cache@v4
+        with:
+          path: |
+            .ci/cubical/_build
+            _build
+          key: ${{ runner.os }}-agda-2.8.0-${{ hashFiles('.ci/cubical/cubical.agda-lib', 'docs/lectures/solutions/**/*.lagda.md') }}
+          restore-keys: |
+            ${{ runner.os }}-agda-2.8.0-
+
+      - name: Type-check all solutions (--safe)
+        working-directory: docs/lectures/solutions
+        run: agda Everything.lagda.md
+
+      - name: Verify student templates parse cleanly (via Agda interaction protocol)
+        working-directory: docs/lectures/student
+        run: |
+          for f in Lecture*.lagda.md; do
+            echo "Checking $f..."
+            out=$(printf 'IOTCM "%s" None Indirect (Cmd_load "%s" [])\n' "$f" "$f" | agda --interaction-json -i . -l cubical)
+            echo "$out"
+            if echo "$out" | grep -q '"kind":"Error"'; then
+              echo "Error found in $f"
+              exit 1
+            fi
+          done

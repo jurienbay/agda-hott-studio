@@ -1,0 +1,5 @@
+name: hott-mini-lectures
+depend:
+  cubical
+include:
+  solutions

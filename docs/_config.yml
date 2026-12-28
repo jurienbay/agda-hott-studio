@@ -1,2 +1,13 @@
 title: Agda HoTT Studio
 description: Interactive theorem-proving environment for Cubical Agda, Homotopy Type Theory, and synthetic differential geometry
+defaults:
+  - scope:
+      path: "lectures/solutions"
+    values:
+      layout: "default"
+      permalink: "/lectures/:basename/"
+
+exclude:
+  - lectures/student
+  - lectures/solutions/Everything.lagda.md
+  - lectures/hott-mini-lectures.agda-lib
