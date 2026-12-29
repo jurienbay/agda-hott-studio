@@ -496,7 +496,14 @@ impl eframe::App for AgdaGuiApp {
                     });
 
                 ui.separator();
-                ui.heading("Normalizer / Type Inference / Errors");
+                ui.horizontal(|ui| {
+                    ui.heading("Normalizer / Type Inference / Errors");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Clear").clicked() {
+                            self.app.scratch_display.clear();
+                        }
+                    });
+                });
                 egui::ScrollArea::vertical()
                     .id_salt("scratch_scroll")
                     .show(ui, |ui| {

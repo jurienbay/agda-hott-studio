@@ -458,6 +458,11 @@ impl App {
             AgdaEvent::AllGoals(goals) => {
                 self.all_goals_summary =
                     format!("Open Goals ({} to jump):\n{}", self.keys.next_goal, goals);
+                if self.scratch_display.starts_with("Error:")
+                    || self.scratch_display == "Typechecking..."
+                {
+                    self.scratch_display = "No errors ✓".into();
+                }
                 if self.buffers.active().goals.active_goal_id.is_none() {
                     self.goal_display = self.all_goals_summary.clone();
                     self.goal_display_gui = self.all_goals_summary.clone();
@@ -551,6 +556,7 @@ impl App {
             EditorAction::Load => {
                 self.buffers.active_mut().save()?;
                 self.status_msg = "Typechecking...".into();
+                self.scratch_display = "Typechecking...".into();
                 return Ok(Some(AppEffect::Load));
             }
             EditorAction::Abort => {
