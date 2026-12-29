@@ -1,10 +1,10 @@
 use crate::cubical::CubicalSquare;
-use std::process::{Child, Command, Stdio};
+use tts::Tts;
 
 pub struct MathNarrator {
     pub auto_narrate: bool,
     pub last_spoken: String,
-    active_child: Option<Child>,
+    engine: Option<Tts>,
 }
 
 impl MathNarrator {
@@ -12,72 +12,29 @@ impl MathNarrator {
         Self {
             auto_narrate: false,
             last_spoken: String::new(),
-            active_child: None,
+            engine: Tts::default().ok(),
         }
     }
 
-    /// Stops any currently speaking OS TTS process cleanly.
+    /// Interrupts any active speech immediately.
     pub fn stop(&mut self) {
-        if let Some(mut child) = self.active_child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if let Some(ref mut tts) = self.engine {
+            let _ = tts.stop();
         }
     }
 
-    /// Speaks `text` asynchronously using native macOS (`say`) or Linux (`spd-say` / `espeak-ng`) TTS.
-    /// Returns `true` if a speech backend was launched.
+    /// Returns `true` if the native TTS engine started speaking.
     pub fn speak(&mut self, text: &str) -> bool {
         let clean = text.trim();
         if clean.is_empty() {
             return false;
         }
-        self.stop();
         self.last_spoken = clean.to_string();
 
-        #[cfg(target_os = "macos")]
-        {
-            if let Ok(child) = Command::new("say")
-                .arg(clean)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-            {
-                self.active_child = Some(child);
-                return true;
-            }
+        if let Some(ref mut tts) = self.engine {
+            let _ = tts.stop();
+            return tts.speak(clean, true).is_ok();
         }
-
-        #[cfg(not(target_os = "macos"))]
-        {
-            for (bin, flag) in [("spd-say", "-e"), ("espeak-ng", "--stdin"), ("espeak", "--stdin")] {
-                if flag == "-e" {
-                    if let Ok(child) = Command::new(bin)
-                        .arg(clean)
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .spawn()
-                    {
-                        self.active_child = Some(child);
-                        return true;
-                    }
-                } else if let Ok(mut child) = Command::new(bin)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                {
-                    if let Some(mut stdin) = child.stdin.take() {
-                        use std::io::Write;
-                        let _ = stdin.write_all(clean.as_bytes());
-                    }
-                    self.active_child = Some(child);
-                    return true;
-                }
-            }
-        }
-
         false
     }
 }
@@ -107,19 +64,35 @@ pub fn verbalize_goal(
     if let Some(sq) = square {
         let mut walls = Vec::new();
         match &sq.top {
-            Some(e) => walls.push(format!("top wall at {} equals 1 is {}", sq.axis_y, verbalize_math_expr(e))),
+            Some(e) => walls.push(format!(
+                "top wall at {} equals 1 is {}",
+                sq.axis_y,
+                verbalize_math_expr(e)
+            )),
             None => walls.push(format!("top lid at {} equals 1 is open", sq.axis_y)),
         }
         match &sq.bottom {
-            Some(e) => walls.push(format!("bottom wall at {} equals 0 is {}", sq.axis_y, verbalize_math_expr(e))),
+            Some(e) => walls.push(format!(
+                "bottom wall at {} equals 0 is {}",
+                sq.axis_y,
+                verbalize_math_expr(e)
+            )),
             None => walls.push(format!("bottom lid at {} equals 0 is open", sq.axis_y)),
         }
         match &sq.left {
-            Some(e) => walls.push(format!("left wall at {} equals 0 is {}", sq.axis_x, verbalize_math_expr(e))),
+            Some(e) => walls.push(format!(
+                "left wall at {} equals 0 is {}",
+                sq.axis_x,
+                verbalize_math_expr(e)
+            )),
             None => walls.push(format!("left lid at {} equals 0 is open", sq.axis_x)),
         }
         match &sq.right {
-            Some(e) => walls.push(format!("right wall at {} equals 1 is {}", sq.axis_x, verbalize_math_expr(e))),
+            Some(e) => walls.push(format!(
+                "right wall at {} equals 1 is {}",
+                sq.axis_x,
+                verbalize_math_expr(e)
+            )),
             None => walls.push(format!("right lid at {} equals 1 is open", sq.axis_x)),
         }
         parts.push(format!("Cubical square boundaries: {}.", walls.join("; ")));
@@ -156,7 +129,7 @@ pub fn verbalize_error(raw_err: &str) -> String {
     }
 }
 
-/// Translates HoTT and Cubical Agda notation into natural mathematical phrasing.
+/// Translates HoTT, Greek, and Cubical Agda notation into natural mathematical phrasing.
 pub fn verbalize_math_expr(expr: &str) -> String {
     let stripped = expr
         .replace("Agda.Primitive.", "")
@@ -164,6 +137,7 @@ pub fn verbalize_math_expr(expr: &str) -> String {
         .replace("Cubical.Core.Everything.", "");
 
     let replacements = [
+        // Cubical & HoTT Combinators
         ("PathP", " dependent path "),
         ("hcomp", " homogeneous composition "),
         ("comp", " composition "),
@@ -172,6 +146,7 @@ pub fn verbalize_math_expr(expr: &str) -> String {
         ("isContr", " is contractible "),
         ("isProp", " is a proposition "),
         ("isSet", " is a set "),
+        // Quantifiers, Binders & Arrows
         ("∀", " for all "),
         ("∃", " there exists "),
         ("Σ", " dependent sum "),
@@ -179,15 +154,19 @@ pub fn verbalize_math_expr(expr: &str) -> String {
         ("λ", " lambda "),
         ("→", " to "),
         ("->", " to "),
+        ("←", " from "),
+        ("<-", " from "),
         ("⇒", " implies "),
         ("⇔", " if and only if "),
         ("↦", " maps to "),
+        // Equality, Homotopy & Modalities
         ("≡", " is path equal to "),
         ("∼", " is homotopic to "),
         ("≃", " is equivalent to "),
         ("≅", " is isomorphic to "),
         ("≠", " is not equal to "),
         ("∙", " composed with "),
+        ("∘", " composed with "),
         ("♭", " flat "),
         ("♯", " sharp "),
         ("◯", " shape of "),
@@ -202,14 +181,65 @@ pub fn verbalize_math_expr(expr: &str) -> String {
         ("∧", " meet "),
         ("∨", " join "),
         ("¬", " not "),
+        ("∈", " in "),
+        ("⊆", " subset of "),
+        ("†", " dagger "),
+        ("ℏ", " h bar "),
+        ("ℓ", " ell "),
+        // Greek Letters (prevents OS TTS from saying "Greek small letter ...")
+        ("α", " alpha "),
+        ("β", " beta "),
+        ("γ", " gamma "),
+        ("Γ", " capital gamma "),
+        ("δ", " delta "),
+        ("Δ", " capital delta "),
+        ("ε", " epsilon "),
+        ("ζ", " zeta "),
+        ("η", " eta "),
+        ("θ", " theta "),
+        ("Θ", " capital theta "),
+        ("ι", " iota "),
+        ("κ", " kappa "),
+        ("μ", " mu "),
+        ("ν", " nu "),
+        ("ξ", " xi "),
+        ("π", " pi "),
+        ("ρ", " rho "),
+        ("σ", " sigma "),
+        ("τ", " tau "),
+        ("υ", " upsilon "),
+        ("φ", " phi "),
+        ("Φ", " capital phi "),
+        ("χ", " chi "),
+        ("ψ", " psi "),
+        ("Ψ", " capital psi "),
+        ("ω", " omega "),
+        ("Ω", " capital omega "),
+        // Interval Endpoints, Subscripts & Superscripts
         ("i0", " zero "),
         ("i1", " one "),
         ("₀", " sub 0 "),
         ("₁", " sub 1 "),
         ("₂", " sub 2 "),
         ("₃", " sub 3 "),
+        ("₄", " sub 4 "),
+        ("₅", " sub 5 "),
+        ("ᵢ", " sub i "),
+        ("ⱼ", " sub j "),
+        ("ₙ", " sub n "),
         ("⁻¹", " inverse "),
+        ("²", " squared "),
+        ("³", " cubed "),
+        // Punctuation & Grouping -> Natural Speech Pauses
         (":", " of type "),
+        ("=", " equals "),
+        (";", ", "),
+        ("(", " "),
+        (")", " "),
+        ("{", " "),
+        ("}", " "),
+        ("[", " "),
+        ("]", " "),
     ];
 
     let mut out = stripped;
