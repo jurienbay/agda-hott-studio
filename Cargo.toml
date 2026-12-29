@@ -19,9 +19,10 @@ ropey = "1.6"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.55", features = ["full"] }
-tokio-tungstenite = "0.30"
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 toml = "1.2"
 yrs = "0.28"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [package.metadata.generate-rpm]
 assets = [

@@ -78,6 +78,7 @@ fn parse_args() -> (FrontendMode, CollabMode, PathBuf) {
 }
 
 fn main() -> Result<()> {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let (mode, collab_mode, file_path) = parse_args();
     match mode {
         FrontendMode::Gui => gui::run_gui(file_path, collab_mode),
