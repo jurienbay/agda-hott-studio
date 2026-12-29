@@ -466,22 +466,30 @@ fn draw_tui_sketchpad(f: &mut Frame, app: &App, area: Rect) {
             .add_modifier(Modifier::BOLD),
     )];
 
-    if app.sketchpad.candidates.is_empty() {
+    if app.sketchpad.tokens.is_empty() {
         title_spans.push(Span::styled(
-            "(drag stylus/mouse to draw; Esc to close) ",
+            "(write left-to-right; Enter: Insert All | Backspace: Undo | Esc: Close) ",
             Style::default().fg(Color::DarkGray),
         ));
     } else {
-        for (i, &(sym, _name, _dist)) in app.sketchpad.candidates.iter().enumerate() {
-            title_spans.push(Span::styled(
-                format!(" [{}: {}] ", i + 1, sym),
-                Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
-                    .add_modifier(Modifier::BOLD),
-            ));
-            title_spans.push(Span::raw(" "));
-        }
+        let preview: String = app
+            .sketchpad
+            .tokens
+            .iter()
+            .map(|t| t.chosen.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        title_spans.push(Span::styled(
+            format!(" [⏎ Insert: {}] ", preview),
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Green)
+                .add_modifier(Modifier::BOLD),
+        ));
+        title_spans.push(Span::styled(
+            " [Clear] ",
+            Style::default().fg(Color::Yellow),
+        ));
     }
 
     let canvas = Canvas::default()

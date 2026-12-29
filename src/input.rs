@@ -49,9 +49,16 @@ pub async fn handle_mouse_event(
         return Ok(());
     }
 
-    let editor_right_edge = (term_w.saturating_mul(60)) / 100;
+    let editor_pct = if app.keys.font_size >= 18.0 {
+        55
+    } else if app.keys.font_size <= 12.0 {
+        68
+    } else {
+        60
+    };
+    let editor_right_edge = (term_w.saturating_mul(editor_pct)) / 100;
 
-    // 0. Pen Scratchpad Drawer (`Alt+D`) mouse/stylus drawing & candidate pills
+    // 0. Pen Scratchpad Drawer (`Alt+D`) mouse/stylus drawing & top-bar action clicks
     let pad_top = term_h.saturating_sub(12);
     if app.sketchpad.open
         && mouse.column < editor_right_edge
@@ -59,11 +66,23 @@ pub async fn handle_mouse_event(
         && mouse.row + 1 < term_h
     {
         if mouse.row == pad_top && matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left)) {
-            let rel_x = mouse.column.saturating_sub(11) as usize;
-            let pill_idx = rel_x / 8;
-            if let Some(sym) = app.sketchpad.pick_candidate(pill_idx) {
-                app.buffers.active_mut().insert_text(sym);
-                sync_goal_under_cursor(app, agda).await?;
+            if !app.sketchpad.tokens.is_empty() {
+                let preview_len: usize = app
+                    .sketchpad
+                    .tokens
+                    .iter()
+                    .map(|t| t.chosen.chars().count())
+                    .sum::<usize>()
+                    + app.sketchpad.tokens.len().saturating_sub(1);
+                let insert_end = (12 + 12 + preview_len) as u16;
+                if mouse.column >= 12 && mouse.column < insert_end {
+                    if let Some(expr) = app.sketchpad.commit_all_tokens() {
+                        app.buffers.active_mut().insert_text(&expr);
+                        sync_goal_under_cursor(app, agda).await?;
+                    }
+                } else if mouse.column >= insert_end {
+                    app.sketchpad.clear();
+                }
             }
             return Ok(());
         }
@@ -114,7 +133,7 @@ pub async fn handle_mouse_event(
         MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left) => {
             let is_click = matches!(mouse.kind, MouseEventKind::Down(MouseButton::Left));
 
-            // 1. Click on top buffer tab bar (`row == 0`, left 60%)
+            // 1. Click on top buffer tab bar (`row == 0`)
             if is_click && mouse.row == 0 && mouse.column < editor_right_edge {
                 let mut x = 0u16;
                 let mut clicked_path = None;
@@ -140,7 +159,7 @@ pub async fn handle_mouse_event(
                 return Ok(());
             }
 
-            // 2. Click or drag on the Editor right-border scrollbar (`column == editor_right_edge - 1`)
+            // 2. Click or drag on the Editor right-border scrollbar
             if editor_right_edge > 0
                 && mouse.column == editor_right_edge - 1
                 && mouse.row >= 2
@@ -155,7 +174,7 @@ pub async fn handle_mouse_event(
                 return Ok(());
             }
 
-            // 3. Click or drag on the Goal & Cubical Boundaries right-border scrollbar (`column == term_w - 1`)
+            // 3. Click or drag on the Goal & Cubical Boundaries right-border scrollbar
             let main_h = term_h.saturating_sub(1);
             let goal_pane_h = (main_h.saturating_mul(65)) / 100;
             if term_w > 0
@@ -171,12 +190,13 @@ pub async fn handle_mouse_event(
                 return Ok(());
             }
 
-            // 4. Click inside editor text viewport (gutter is 6 cols + 1 border = 7)
-            if is_click && in_editor && mouse.row >= 2 && mouse.column >= 7 {
+            // 4. Click inside editor text viewport
+            let gutter_offset = if app.keys.font_size <= 12.0 { 5 } else { 7 };
+            if is_click && in_editor && mouse.row >= 2 && mouse.column >= gutter_offset {
                 let buf = app.buffers.active_mut();
                 let target_line = (buf.scroll_offset + (mouse.row - 2) as usize)
                     .min(buf.rope.len_lines().saturating_sub(1));
-                let target_col = buf.h_scroll + (mouse.column - 7) as usize;
+                let target_col = buf.h_scroll + (mouse.column - gutter_offset) as usize;
                 let line_slice = buf.rope.line(target_line);
                 let mut disp = 0usize;
                 let mut char_col = 0usize;
@@ -438,18 +458,18 @@ pub async fn handle_key_event(
         return Ok(false);
     }
 
-    // 4b. Quick-pick `1`..`4` when Pen Scratchpad has recognized candidates
+    // 4b. Commit continuous Pen Scratchpad expression with Enter when tokens exist
     if app.sketchpad.open
-        && !app.sketchpad.candidates.is_empty()
+        && !app.sketchpad.tokens.is_empty()
         && key.modifiers == KeyModifiers::NONE
-        && let KeyCode::Char(c @ '1'..='4') = key.code {
-            let idx = (c as usize) - ('1' as usize);
-            if let Some(sym) = app.sketchpad.pick_candidate(idx) {
-                app.buffers.active_mut().insert_text(sym);
-                sync_goal_under_cursor(app, agda).await?;
-                return Ok(false);
-            }
+        && key.code == KeyCode::Enter
+    {
+        if let Some(expr) = app.sketchpad.commit_all_tokens() {
+            app.buffers.active_mut().insert_text(&expr);
+            sync_goal_under_cursor(app, agda).await?;
+            return Ok(false);
         }
+    }
 
     // 5. Configured TOML Keybindings
     if let Some(action) = app.keys.resolve(&key) {

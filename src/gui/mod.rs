@@ -450,8 +450,8 @@ impl eframe::App for AgdaGuiApp {
             );
 
             if self.app.sketchpad.open {
-                if let Some(sym) = sketchpad::render_gui_sketchpad(ui, &mut self.app.sketchpad) {
-                    self.insert_unicode_resolved(sym);
+                if let Some(text) = sketchpad::render_gui_sketchpad(ui, &mut self.app.sketchpad) {
+                    self.insert_unicode_resolved(&text);
                 }
                 ui.separator();
             }

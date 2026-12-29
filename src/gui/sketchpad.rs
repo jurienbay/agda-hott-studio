@@ -1,11 +1,32 @@
 use crate::sketchpad::{InkPoint, PenSketchpad};
-use eframe::egui::{self, Color32, Pos2, Sense, Stroke, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
-pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option<&'static str> {
-    let mut chosen_symbol = None;
+pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option<String> {
+    let mut inserted_text: Option<String> = pad.poll_auto_commit();
 
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         ui.heading("✍ Pen Scratchpad");
+
+        if ui
+            .selectable_label(pad.continuous_mode, "Continuous")
+            .on_hover_text("Write multiple symbols left-to-right like paper")
+            .clicked()
+        {
+            pad.continuous_mode = !pad.continuous_mode;
+            pad.recompute_tokens();
+        }
+
+        let auto_on = pad.auto_commit_ms.is_some();
+        if ui
+            .selectable_label(auto_on, "Auto-Insert (1.1s)")
+            .on_hover_text("Automatically insert recognized expression 1.1s after lifting pen")
+            .clicked()
+        {
+            pad.auto_commit_ms = if auto_on { None } else { Some(1100) };
+        }
+
+        ui.checkbox(&mut pad.diagram_mode, "Keep Diagram");
+
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("Clear").clicked() {
                 pad.clear();
@@ -13,47 +34,120 @@ pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option
             if ui.button("Undo").clicked() {
                 pad.undo_stroke();
             }
-            ui.checkbox(&mut pad.diagram_mode, "Keep Diagram");
+            if !pad.tokens.is_empty() {
+                let insert_btn = egui::Button::new(
+                    egui::RichText::new("⏎ Insert All")
+                        .color(Color32::BLACK)
+                        .strong(),
+                )
+                .fill(Color32::from_rgb(166, 227, 161));
+                if ui.add(insert_btn).clicked() {
+                    inserted_text = pad.commit_all_tokens();
+                }
+            }
         });
     });
 
-    ui.horizontal(|ui| {
-        ui.label("Matches:");
-        if pad.candidates.is_empty() {
-            ui.weak("Write a symbol below (→, ≡, ∼, ≃, λ, ∀, ∃, Σ, Π, ♭, ♯, ◯, ∂, ∇, □, ⊗)...");
+    // Live Continuous Expression Strip (`[ ∀ ] [ x ] [ → ] [ Σ ]`)
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Expression:");
+        if pad.tokens.is_empty() {
+            ui.weak("Write symbols left-to-right on the grid below (e.g. ∀ x → p ≡ q)...");
         } else {
-            for (idx, &(sym, name, _dist)) in pad.candidates.iter().enumerate() {
+            let mut clicked_tok = None;
+            for (idx, tok) in pad.tokens.iter().enumerate() {
+                let is_sel = pad.selected_token == Some(idx);
                 let btn = egui::Button::new(
-                    egui::RichText::new(format!("  {}  ", sym))
+                    egui::RichText::new(format!(" {} ", tok.chosen))
                         .monospace()
                         .size(18.0)
                         .strong(),
                 )
-                .fill(Color32::from_rgb(26, 56, 72));
-                if ui.add(btn).on_hover_text(name).clicked() {
-                    chosen_symbol = Some((idx, sym));
+                .fill(if is_sel {
+                    Color32::from_rgb(58, 92, 128)
+                } else {
+                    Color32::from_rgb(26, 56, 72)
+                });
+                if ui
+                    .add(btn)
+                    .on_hover_text("Click to choose alternates or teach handwriting")
+                    .clicked()
+                {
+                    clicked_tok = Some(idx);
                 }
+            }
+            if let Some(idx) = clicked_tok {
+                pad.selected_token = if pad.selected_token == Some(idx) {
+                    None
+                } else {
+                    Some(idx)
+                };
             }
         }
     });
 
-    if let Some((idx, sym)) = chosen_symbol {
-        pad.pick_candidate(idx);
-        return Some(sym);
+    // Alternates & Online Handwriting Training Bar
+    let active_tok_idx = pad
+        .selected_token
+        .or_else(|| pad.tokens.len().checked_sub(1));
+    if let Some(tok_idx) = active_tok_idx {
+        if let Some(tok) = pad.tokens.get(tok_idx).cloned() {
+            ui.horizontal_wrapped(|ui| {
+                ui.small(format!("Token #{}:", tok_idx + 1));
+                let mut picked_alt = None;
+                for (sym, name, _) in &tok.alternates {
+                    let selected = sym == &tok.chosen;
+                    if ui
+                        .selectable_label(
+                            selected,
+                            egui::RichText::new(sym).monospace().size(15.0),
+                        )
+                        .on_hover_text(name)
+                        .clicked()
+                    {
+                        picked_alt = Some(sym.clone());
+                    }
+                }
+                if let Some(sym) = picked_alt {
+                    pad.replace_token_choice(tok_idx, &sym);
+                }
+
+                ui.separator();
+                ui.small("Teach as:");
+                ui.add(
+                    egui::TextEdit::singleline(&mut pad.train_input)
+                        .desired_width(64.0)
+                        .hint_text("e.g. λ"),
+                );
+                if ui.button("🎓 Learn").clicked() {
+                    let label = pad.train_input.clone();
+                    if pad.learn_symbol(&label, Some(tok_idx)) {
+                        pad.train_input.clear();
+                    }
+                }
+                if let Some(ref fb) = pad.train_feedback {
+                    ui.colored_label(Color32::from_rgb(166, 227, 161), fb);
+                }
+            });
+        }
     }
 
+    // Read stylus force from touch/tablet events
     ui.input(|i| {
         for ev in &i.events {
             if let egui::Event::Touch {
                 force: Some(f), ..
             } = ev
-                && *f > 0.0 {
+            {
+                if *f > 0.0 {
                     pad.last_pressure = f.clamp(0.15, 1.0);
                 }
+            }
         }
     });
 
-    let desired_size = Vec2::new(ui.available_width(), 190.0);
+    // Wide Ruled Paper Canvas for Continuous Writing
+    let desired_size = Vec2::new(ui.available_width(), 170.0);
     let (response, painter) = ui.allocate_painter(desired_size, Sense::drag());
     let rect = response.rect;
 
@@ -65,8 +159,10 @@ pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option
         egui::StrokeKind::Inside,
     );
 
-    let grid_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(42, 51, 70, 90));
-    let step = 24.0;
+    // Subtle ruled baseline & grid lines
+    let grid_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(42, 51, 70, 80));
+    let baseline_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(137, 220, 235, 45));
+    let step = 28.0;
     let mut gx = rect.left() + step;
     while gx < rect.right() {
         painter.line_segment(
@@ -75,22 +171,40 @@ pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option
         );
         gx += step;
     }
-    let mut gy = rect.top() + step;
-    while gy < rect.bottom() {
-        painter.line_segment(
-            [Pos2::new(rect.left(), gy), Pos2::new(rect.right(), gy)],
-            grid_stroke,
+    let baseline_y = rect.top() + rect.height() * 0.78;
+    painter.line_segment(
+        [Pos2::new(rect.left() + 8.0, baseline_y), Pos2::new(rect.right() - 8.0, baseline_y)],
+        baseline_stroke,
+    );
+
+    // Draw subtle segmentation boxes around each recognized symbol cluster
+    for (idx, tok) in pad.tokens.iter().enumerate() {
+        let box_rect = Rect::from_min_max(
+            Pos2::new(rect.left() + tok.x_min * rect.width() - 4.0, rect.top() + 8.0),
+            Pos2::new(rect.left() + tok.x_max * rect.width() + 4.0, rect.bottom() - 8.0),
         );
-        gy += step;
+        let is_sel = pad.selected_token == Some(idx);
+        let box_col = if is_sel {
+            Color32::from_rgba_unmultiplied(249, 226, 175, 110)
+        } else {
+            Color32::from_rgba_unmultiplied(137, 220, 235, 45)
+        };
+        painter.rect_stroke(
+            box_rect,
+            4.0,
+            Stroke::new(1.0, box_col),
+            egui::StrokeKind::Inside,
+        );
     }
 
     if response.dragged() {
-        if let Some(pos) = response.interact_pointer_pos()
-            && rect.contains(pos) {
+        if let Some(pos) = response.interact_pointer_pos() {
+            if rect.contains(pos) {
                 let nx = (pos.x - rect.left()) / rect.width().max(1.0);
                 let ny = (pos.y - rect.top()) / rect.height().max(1.0);
                 pad.push_point(nx, ny, pad.last_pressure);
             }
+        }
     } else if response.drag_stopped() {
         pad.finish_stroke();
     }
@@ -108,12 +222,12 @@ pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option
         );
     }
 
-    None
+    inserted_text
 }
 
 fn draw_normalized_stroke(
     painter: &egui::Painter,
-    rect: egui::Rect,
+    rect: Rect,
     stroke: &[InkPoint],
     color: Color32,
 ) {
