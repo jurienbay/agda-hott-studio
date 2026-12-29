@@ -6,8 +6,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::{
-    handshake::server::{Request, Response},
     Message,
+    handshake::server::{Request, Response},
 };
 
 type RoomMap = Arc<Mutex<HashMap<String, broadcast::Sender<String>>>>;
@@ -20,7 +20,10 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|| "0.0.0.0:9420".to_string());
 
     let listener = TcpListener::bind(&bind_addr).await?;
-    println!("🌐 Agda HoTT Studio Room Relay listening on ws://{}", bind_addr);
+    println!(
+        "🌐 Agda HoTT Studio Room Relay listening on ws://{}",
+        bind_addr
+    );
 
     let rooms: RoomMap = Arc::new(Mutex::new(HashMap::new()));
 
@@ -79,10 +82,10 @@ async fn handle_client(stream: TcpStream, rooms: RoomMap) -> Result<()> {
 
     // Garbage-collect room entry once all peers have left
     let mut map = rooms.lock().unwrap();
-    if let Some(sender) = map.get(&room_name) {
-        if sender.receiver_count() == 0 {
-            map.remove(&room_name);
-        }
+    if let Some(sender) = map.get(&room_name)
+        && sender.receiver_count() == 0
+    {
+        map.remove(&room_name);
     }
 
     Ok(())
