@@ -7,6 +7,7 @@ use crate::outline::{build_outline_picker, OutlinePicker};
 use crate::search::SearchAboutState;
 use crate::sketchpad::PenSketchpad;
 use crate::switcher::{build_file_switcher, FileSwitcher};
+use crate::theme::ThemePalette;
 use crate::unicode::UnicodeInput;
 use anyhow::Result;
 use arboard::Clipboard;
@@ -70,9 +71,52 @@ pub enum AppEffect {
     CaseSplit { goal_id: usize, var: String },
 }
 
+pub fn compute_agda_newline_indent(line_before_cursor: &str, full_line: &str) -> String {
+    let base_indent: String = full_line
+        .chars()
+        .take_while(|c| *c == ' ' || *c == '\t')
+        .collect();
+
+    let code_before = match line_before_cursor.find("--") {
+        Some(idx) => &line_before_cursor[..idx],
+        None => line_before_cursor,
+    };
+    let trimmed = code_before.trim_end();
+
+    if trimmed.is_empty() {
+        return format!("\n{}", base_indent);
+    }
+
+    let open_braces = trimmed.chars().filter(|&c| c == '{' || c == '(').count();
+    let close_braces = trimmed.chars().filter(|&c| c == '}' || c == ')').count();
+    let has_unclosed_group = open_braces > close_braces;
+
+    let opens_block = trimmed.ends_with("where")
+        || trimmed.ends_with("let")
+        || trimmed.ends_with("with")
+        || trimmed.ends_with("do")
+        || trimmed.ends_with('=')
+        || trimmed.ends_with('→')
+        || trimmed.ends_with("->")
+        || trimmed.ends_with('{')
+        || has_unclosed_group;
+
+    let is_standalone_where = trimmed.trim_start() == "where";
+
+    if opens_block || is_standalone_where {
+        format!("\n{}  ", base_indent)
+    } else if trimmed.starts_with('}') || trimmed.starts_with(')') {
+        let dedented = base_indent.strip_prefix("  ").unwrap_or(&base_indent);
+        format!("\n{}", dedented)
+    } else {
+        format!("\n{}", base_indent)
+    }
+}
+
 pub struct App {
     pub buffers: BufferManager,
     pub keys: KeyBindings,
+    pub theme: ThemePalette,
     pub clipboard: Option<Clipboard>,
     pub goal_scroll: u16,
     pub unicode: UnicodeInput,
@@ -101,6 +145,7 @@ impl App {
     pub fn new(file_path: PathBuf) -> Result<Self> {
         let initial = BufferState::open(file_path)?;
         let keys = KeyBindings::load();
+        let theme = ThemePalette::from_config(&keys.theme, &keys.theme_colors);
         let status_msg = format!(
             "{}: Help | {}: About | {}: Load | {}: Hole | {}: Auto | {}: Quit",
             keys.help, keys.about, keys.load, keys.insert_hole, keys.auto_proof, keys.quit
@@ -108,6 +153,7 @@ impl App {
         Ok(Self {
             buffers: BufferManager::new(initial),
             keys,
+            theme,
             clipboard: Clipboard::new().ok(),
             goal_scroll: 0,
             unicode: UnicodeInput::new(),
@@ -132,6 +178,19 @@ impl App {
             active_square: None,
             collab: None,
         })
+    }
+
+    pub fn cycle_theme(&mut self) {
+        let presets = ThemePalette::preset_names();
+        let idx = presets
+            .iter()
+            .position(|&p| p == self.theme.name)
+            .map(|i| (i + 1) % presets.len())
+            .unwrap_or(0);
+        let next_name = presets[idx];
+        self.keys.theme = next_name.to_string();
+        self.theme = ThemePalette::from_config(next_name, &self.keys.theme_colors);
+        self.status_msg = format!("Theme: {}", self.theme.name);
     }
 
     pub fn narrate_current(&mut self) {
@@ -217,32 +276,19 @@ impl App {
     }
 
     pub fn insert_newline_with_indent(&mut self) {
-        if let Some(text) = self.unicode.push('\n') {
-            self.buffers.active_mut().insert_text(&text);
+        if self.unicode.is_active() {
+            if let Some(text) = self.unicode.push('\n') {
+                self.buffers.active_mut().insert_text(&text);
+            }
             return;
         }
         let buf = self.buffers.active();
         let (line_idx, col) = buf.cursor_line_col();
         let line_text = buf.rope.line(line_idx).to_string();
         let clean = line_text.trim_end_matches(&['\r', '\n'][..]);
-        let indent: String = clean
-            .chars()
-            .take_while(|c| *c == ' ' || *c == '\t')
-            .collect();
         let before: String = clean.chars().take(col).collect();
-        let trimmed = before.trim_end();
-        let extra = if trimmed.ends_with("where")
-            || trimmed.ends_with("let")
-            || trimmed.ends_with("with")
-            || trimmed.ends_with('=')
-        {
-            "  "
-        } else {
-            ""
-        };
-        self.buffers
-            .active_mut()
-            .insert_text(&format!("\n{}{}", indent, extra));
+        let insertion = compute_agda_newline_indent(&before, clean);
+        self.buffers.active_mut().insert_text(&insertion);
     }
 
     pub fn insert_hole(&mut self) {
@@ -591,8 +637,9 @@ impl App {
             }
             EditorAction::Help => self.show_help = !self.show_help,
             EditorAction::About => self.show_about = !self.show_about,
-            EditorAction::ToggleSketchpad => self.sketchpad.open = !self.sketchpad.open,
             EditorAction::NarrateGoal => self.narrate_current(),
+            EditorAction::CycleTheme => self.cycle_theme(),
+            EditorAction::ToggleSketchpad => self.sketchpad.open = !self.sketchpad.open,
             EditorAction::Save => {
                 self.buffers.active_mut().save()?;
                 self.status_msg = "Saved file ✓".into();

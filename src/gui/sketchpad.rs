@@ -1,11 +1,13 @@
 use crate::collab::CollabSession;
 use crate::sketchpad::{InkPoint, PenSketchpad, StrokeFinishOutcome};
+use crate::theme::ThemePalette;
 use eframe::egui::{self, Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Vec2};
 
 pub fn render_gui_sketchpad(
     ui: &mut egui::Ui,
     pad: &mut PenSketchpad,
     collab: Option<&CollabSession>,
+    theme: &ThemePalette,
 ) -> Option<String> {
     let mut inserted_text: Option<String> = pad.poll_auto_commit();
 
@@ -76,7 +78,7 @@ pub fn render_gui_sketchpad(
                         .color(Color32::BLACK)
                         .strong(),
                 )
-                .fill(Color32::from_rgb(166, 227, 161));
+                .fill(theme.success.egui());
                 if ui.add(insert_btn).clicked() {
                     inserted_text = pad.commit_all_tokens();
                 }
@@ -100,9 +102,9 @@ pub fn render_gui_sketchpad(
                         .strong(),
                 )
                 .fill(if is_sel {
-                    Color32::from_rgb(58, 92, 128)
+                    theme.accent_primary.egui_alpha(90)
                 } else {
-                    Color32::from_rgb(26, 56, 72)
+                    theme.bg_surface.egui()
                 });
                 if ui
                     .add(btn)
@@ -162,13 +164,13 @@ pub fn render_gui_sketchpad(
                     }
                 }
                 if let Some(ref fb) = pad.train_feedback {
-                    ui.colored_label(Color32::from_rgb(166, 227, 161), fb);
+                    ui.colored_label(theme.success.egui(), fb);
                 }
             });
         }
     } else if let Some(ref fb) = pad.train_feedback {
         ui.horizontal(|ui| {
-            ui.colored_label(Color32::from_rgb(249, 226, 175), fb);
+            ui.colored_label(theme.warning.egui(), fb);
         });
     }
 
@@ -196,17 +198,17 @@ pub fn render_gui_sketchpad(
     let (response, painter) = ui.allocate_painter(desired_size, Sense::drag());
     let rect = response.rect;
 
-    painter.rect_filled(rect, 8.0, Color32::from_rgb(18, 22, 30));
+    painter.rect_filled(rect, 8.0, theme.bg_base.egui());
     painter.rect_stroke(
         rect,
         8.0,
-        Stroke::new(1.0, Color32::from_rgb(42, 51, 70)),
+        Stroke::new(1.0, theme.border.egui()),
         egui::StrokeKind::Inside,
     );
 
     // Subtle ruled baseline & grid lines
-    let grid_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(42, 51, 70, 80));
-    let baseline_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(137, 220, 235, 45));
+    let grid_stroke = Stroke::new(1.0, theme.border.egui_alpha(80));
+    let baseline_stroke = Stroke::new(1.0, theme.accent_primary.egui_alpha(55));
     let step = 28.0;
     let mut gx = rect.left() + step;
     while gx < rect.right() {
@@ -233,9 +235,9 @@ pub fn render_gui_sketchpad(
         );
         let is_sel = pad.selected_token == Some(idx);
         let box_col = if is_sel {
-            Color32::from_rgba_unmultiplied(249, 226, 175, 110)
+            theme.warning.egui_alpha(120)
         } else {
-            Color32::from_rgba_unmultiplied(137, 220, 235, 45)
+            theme.accent_primary.egui_alpha(50)
         };
         painter.rect_stroke(
             box_rect,
@@ -255,11 +257,7 @@ pub fn render_gui_sketchpad(
                 if erased > 0 {
                     pad.train_feedback = Some(format!("Erased {} stroke(s) ⌫", erased));
                 }
-                painter.circle_stroke(
-                    pos,
-                    12.0,
-                    Stroke::new(1.5, Color32::from_rgb(243, 139, 168)),
-                );
+                painter.circle_stroke(pos, 12.0, Stroke::new(1.5, theme.error.egui()));
             }
         }
     } else if response.dragged_by(PointerButton::Primary) {
@@ -318,7 +316,7 @@ pub fn render_gui_sketchpad(
     }
 
     // Render local committed and active strokes
-    let ink_color = Color32::from_rgb(137, 220, 235);
+    let ink_color = theme.ink_local.egui();
     for stroke in &pad.strokes {
         draw_normalized_stroke(&painter, rect, stroke, ink_color);
     }
@@ -327,7 +325,7 @@ pub fn render_gui_sketchpad(
             &painter,
             rect,
             &pad.active_stroke,
-            Color32::from_rgb(249, 226, 175),
+            theme.ink_active.egui(),
         );
     }
 

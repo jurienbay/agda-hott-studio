@@ -16,6 +16,7 @@ mod search;
 mod sketchpad;
 mod span;
 mod switcher;
+mod theme;
 mod ui;
 mod unicode;
 

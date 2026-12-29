@@ -1,11 +1,12 @@
-use crate::search::SearchAboutState;
 use crate::config::KeyBindings;
 use crate::outline::OutlinePicker;
+use crate::search::SearchAboutState;
 use crate::switcher::FileSwitcher;
+use crate::theme::ThemePalette;
 use crate::unicode::UnicodeInput;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
@@ -26,7 +27,12 @@ fn centered_rect(full: Rect, pct_w: u16, pct_h: u16, min_w: u16, min_h: u16) -> 
     }
 }
 
-pub fn draw_unicode_popup(f: &mut Frame, unicode: &UnicodeInput, editor_area: Rect) {
+pub fn draw_unicode_popup(
+    f: &mut Frame,
+    unicode: &UnicodeInput,
+    theme: &ThemePalette,
+    editor_area: Rect,
+) {
     let matches = unicode.candidates();
     let seq = unicode.active_seq().unwrap_or("");
     let selected = unicode.selected_index();
@@ -44,30 +50,30 @@ pub fn draw_unicode_popup(f: &mut Frame, unicode: &UnicodeInput, editor_area: Re
     if visible.is_empty() {
         lines.push(Line::from(Span::styled(
             "  No matching symbol (Space inserts literal)",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.text_muted.ratatui()),
         )));
     } else {
         for (i, entry) in visible.iter().enumerate() {
             let is_sel = window_start + i == selected;
             let row_style = if is_sel {
                 Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::Cyan)
+                    .fg(theme.bg_base.ratatui())
+                    .bg(theme.accent_primary.ratatui())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(Color::White)
+                Style::default().fg(theme.text_primary.ratatui())
             };
             let sym_style = if is_sel {
                 row_style
             } else {
                 Style::default()
-                    .fg(Color::LightCyan)
+                    .fg(theme.accent_primary.ratatui())
                     .add_modifier(Modifier::BOLD)
             };
             let desc_style = if is_sel {
                 row_style
             } else {
-                Style::default().fg(Color::Gray)
+                Style::default().fg(theme.text_muted.ratatui())
             };
 
             lines.push(Line::from(vec![
@@ -97,13 +103,18 @@ pub fn draw_unicode_popup(f: &mut Frame, unicode: &UnicodeInput, editor_area: Re
                 total
             ))
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::LightCyan))
-            .style(Style::default().bg(Color::Rgb(18, 22, 30))),
+            .border_style(Style::default().fg(theme.accent_primary.ratatui()))
+            .style(Style::default().bg(theme.bg_base.ratatui())),
     );
     f.render_widget(popup, popup_area);
 }
 
-pub fn draw_outline_modal(f: &mut Frame, outline: &mut OutlinePicker, full_area: Rect) {
+pub fn draw_outline_modal(
+    f: &mut Frame,
+    outline: &mut OutlinePicker,
+    theme: &ThemePalette,
+    full_area: Rect,
+) {
     let matches = outline.filtered();
     let total = matches.len();
     let selected = outline.state.selected().unwrap_or(0);
@@ -116,8 +127,8 @@ pub fn draw_outline_modal(f: &mut Frame, outline: &mut OutlinePicker, full_area:
             total
         ))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::Yellow))
-        .style(Style::default().bg(Color::Rgb(18, 22, 30)));
+        .border_style(Style::default().fg(theme.warning.ratatui()))
+        .style(Style::default().bg(theme.bg_base.ratatui()));
 
     let inner = outer.inner(modal_area);
     let chunks = Layout::default()
@@ -133,15 +144,18 @@ pub fn draw_outline_modal(f: &mut Frame, outline: &mut OutlinePicker, full_area:
             Span::styled(
                 " Filter: ",
                 Style::default()
-                    .fg(Color::Yellow)
+                    .fg(theme.warning.ratatui())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(outline.query.clone(), Style::default().fg(Color::White)),
-            Span::styled("▏", Style::default().fg(Color::LightCyan)),
+            Span::styled(
+                outline.query.clone(),
+                Style::default().fg(theme.text_primary.ratatui()),
+            ),
+            Span::styled("▏", Style::default().fg(theme.accent_primary.ratatui())),
         ]),
         Line::from(Span::styled(
             "─".repeat(inner.width as usize),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.border.ratatui()),
         )),
     ]);
     f.render_widget(filter_bar, chunks[0]);
@@ -149,25 +163,33 @@ pub fn draw_outline_modal(f: &mut Frame, outline: &mut OutlinePicker, full_area:
     let items: Vec<ListItem<'static>> = if matches.is_empty() {
         vec![ListItem::new(Line::from(Span::styled(
             "  No matching declarations found.",
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.text_muted.ratatui()),
         )))]
     } else {
         matches
             .iter()
             .map(|item| {
                 let kind_style = match item.kind {
-                    "data" | "rec" => Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD),
-                    "mod" => Style::default().fg(Color::Magenta),
-                    _ => Style::default().fg(Color::Green),
+                    "data" | "rec" => Style::default()
+                        .fg(theme.type_ctor.ratatui())
+                        .add_modifier(Modifier::BOLD),
+                    "mod" => Style::default().fg(theme.keyword.ratatui()),
+                    _ => Style::default().fg(theme.constructor.ratatui()),
                 };
                 ListItem::new(Line::from(vec![
                     Span::styled(
                         format!(" {:>4} ", item.line_idx + 1),
-                        Style::default().fg(Color::DarkGray),
+                        Style::default().fg(theme.text_muted.ratatui()),
                     ),
                     Span::styled(format!("[{:<4}] ", item.kind), kind_style),
-                    Span::styled(format!("{} ", item.name), Style::default().fg(Color::White)),
-                    Span::styled(item.detail.clone(), Style::default().fg(Color::DarkGray)),
+                    Span::styled(
+                        format!("{} ", item.name),
+                        Style::default().fg(theme.text_primary.ratatui()),
+                    ),
+                    Span::styled(
+                        item.detail.clone(),
+                        Style::default().fg(theme.text_muted.ratatui()),
+                    ),
                 ]))
             })
             .collect()
@@ -175,14 +197,19 @@ pub fn draw_outline_modal(f: &mut Frame, outline: &mut OutlinePicker, full_area:
 
     let list = List::new(items).highlight_style(
         Style::default()
-            .fg(Color::Black)
-            .bg(Color::Cyan)
+            .fg(theme.bg_base.ratatui())
+            .bg(theme.accent_primary.ratatui())
             .add_modifier(Modifier::BOLD),
     );
     f.render_stateful_widget(list, chunks[1], &mut outline.state);
 }
 
-pub fn draw_switcher_modal(f: &mut Frame, switcher: &mut FileSwitcher, full_area: Rect) {
+pub fn draw_switcher_modal(
+    f: &mut Frame,
+    switcher: &mut FileSwitcher,
+    theme: &ThemePalette,
+    full_area: Rect,
+) {
     let matches = switcher.filtered();
     let total = matches.len();
     let selected = switcher.state.selected().unwrap_or(0);
@@ -195,8 +222,8 @@ pub fn draw_switcher_modal(f: &mut Frame, switcher: &mut FileSwitcher, full_area
             total
         ))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::LightCyan))
-        .style(Style::default().bg(Color::Rgb(18, 22, 30)));
+        .border_style(Style::default().fg(theme.accent_primary.ratatui()))
+        .style(Style::default().bg(theme.bg_base.ratatui()));
 
     let inner = outer.inner(modal_area);
     let chunks = Layout::default()
@@ -212,15 +239,18 @@ pub fn draw_switcher_modal(f: &mut Frame, switcher: &mut FileSwitcher, full_area
             Span::styled(
                 " File / New Module: ",
                 Style::default()
-                    .fg(Color::LightCyan)
+                    .fg(theme.accent_primary.ratatui())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(switcher.query.clone(), Style::default().fg(Color::White)),
-            Span::styled("▏", Style::default().fg(Color::LightCyan)),
+            Span::styled(
+                switcher.query.clone(),
+                Style::default().fg(theme.text_primary.ratatui()),
+            ),
+            Span::styled("▏", Style::default().fg(theme.accent_primary.ratatui())),
         ]),
         Line::from(Span::styled(
             "─".repeat(inner.width as usize),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.border.ratatui()),
         )),
     ]);
     f.render_widget(filter_bar, chunks[0]);
@@ -228,22 +258,22 @@ pub fn draw_switcher_modal(f: &mut Frame, switcher: &mut FileSwitcher, full_area
     let items: Vec<ListItem<'static>> = if matches.is_empty() {
         vec![ListItem::new(Line::from(Span::styled(
             "  Press Enter to create & open new .agda module",
-            Style::default().fg(Color::Green),
+            Style::default().fg(theme.success.ratatui()),
         )))]
     } else {
         matches
             .iter()
             .map(|item| {
                 let (tag, tag_color) = match (item.is_open, item.is_dirty) {
-                    (true, true) => ("[open*]", Color::LightCyan),
-                    (true, false) => ("[open] ", Color::LightCyan),
-                    (false, _) => ("[disk] ", Color::DarkGray),
+                    (true, true) => ("[open*]", theme.warning.ratatui()),
+                    (true, false) => ("[open] ", theme.accent_primary.ratatui()),
+                    (false, _) => ("[disk] ", theme.text_muted.ratatui()),
                 };
                 ListItem::new(Line::from(vec![
                     Span::styled(format!(" {} ", tag), Style::default().fg(tag_color)),
                     Span::styled(
                         item.path.to_string_lossy().into_owned(),
-                        Style::default().fg(Color::White),
+                        Style::default().fg(theme.text_primary.ratatui()),
                     ),
                 ]))
             })
@@ -252,14 +282,19 @@ pub fn draw_switcher_modal(f: &mut Frame, switcher: &mut FileSwitcher, full_area
 
     let list = List::new(items).highlight_style(
         Style::default()
-            .fg(Color::Black)
-            .bg(Color::Cyan)
+            .fg(theme.bg_base.ratatui())
+            .bg(theme.accent_primary.ratatui())
             .add_modifier(Modifier::BOLD),
     );
     f.render_stateful_widget(list, chunks[1], &mut switcher.state);
 }
 
-pub fn draw_search_about_modal(f: &mut Frame, search: &mut SearchAboutState, full_area: Rect) {
+pub fn draw_search_about_modal(
+    f: &mut Frame,
+    search: &mut SearchAboutState,
+    theme: &ThemePalette,
+    full_area: Rect,
+) {
     let total = search.items.len();
     let modal_area = centered_rect(full_area, 76, 65, 54, 12);
 
@@ -277,8 +312,8 @@ pub fn draw_search_about_modal(f: &mut Frame, search: &mut SearchAboutState, ful
             status_tag
         ))
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::LightCyan))
-        .style(Style::default().bg(Color::Rgb(18, 22, 30)));
+        .border_style(Style::default().fg(theme.accent_primary.ratatui()))
+        .style(Style::default().bg(theme.bg_base.ratatui()));
 
     let inner = outer.inner(modal_area);
     let chunks = Layout::default()
@@ -300,23 +335,26 @@ pub fn draw_search_about_modal(f: &mut Frame, search: &mut SearchAboutState, ful
             Span::styled(
                 " About: ",
                 Style::default()
-                    .fg(Color::LightCyan)
+                    .fg(theme.accent_primary.ratatui())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(search.query.clone(), Style::default().fg(Color::White)),
-            Span::styled("▏", Style::default().fg(Color::LightCyan)),
-            Span::styled(unicode_hint, Style::default().fg(Color::Yellow)),
+            Span::styled(
+                search.query.clone(),
+                Style::default().fg(theme.text_primary.ratatui()),
+            ),
+            Span::styled("▏", Style::default().fg(theme.accent_primary.ratatui())),
+            Span::styled(unicode_hint, Style::default().fg(theme.warning.ratatui())),
         ]),
         Line::from(Span::styled(
             "─".repeat(inner.width as usize),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme.border.ratatui()),
         )),
     ]);
     f.render_widget(query_bar, chunks[0]);
 
     if search.items.is_empty() {
         let fallback = Paragraph::new(search.raw_output.as_str())
-            .style(Style::default().fg(Color::Gray))
+            .style(Style::default().fg(theme.text_muted.ratatui()))
             .wrap(Wrap { trim: false });
         f.render_widget(fallback, chunks[1]);
     } else {
@@ -328,11 +366,14 @@ pub fn draw_search_about_modal(f: &mut Frame, search: &mut SearchAboutState, ful
                     Span::styled(
                         format!(" {} ", item.name),
                         Style::default()
-                            .fg(Color::LightCyan)
+                            .fg(theme.accent_primary.ratatui())
                             .add_modifier(Modifier::BOLD),
                     ),
-                    Span::styled(": ", Style::default().fg(Color::Yellow)),
-                    Span::styled(item.signature.clone(), Style::default().fg(Color::White)),
+                    Span::styled(": ", Style::default().fg(theme.warning.ratatui())),
+                    Span::styled(
+                        item.signature.clone(),
+                        Style::default().fg(theme.text_primary.ratatui()),
+                    ),
                 ]))
             })
             .collect();
@@ -341,15 +382,15 @@ pub fn draw_search_about_modal(f: &mut Frame, search: &mut SearchAboutState, ful
         state.select(Some(search.selected));
         let list = List::new(items).highlight_style(
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
+                .fg(theme.bg_base.ratatui())
+                .bg(theme.accent_primary.ratatui())
                 .add_modifier(Modifier::BOLD),
         );
         f.render_stateful_widget(list, chunks[1], &mut state);
     }
 }
 
-pub fn draw_help_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
+pub fn draw_help_modal(f: &mut Frame, keys: &KeyBindings, theme: &ThemePalette, full_area: Rect) {
     let modal_width = 76u16.min(full_area.width.saturating_sub(2));
     let modal_height = 25u16.min(full_area.height.saturating_sub(2));
     let modal_area = Rect {
@@ -360,13 +401,13 @@ pub fn draw_help_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
     };
 
     let cat_style = Style::default()
-        .fg(Color::Yellow)
+        .fg(theme.warning.ratatui())
         .add_modifier(Modifier::BOLD);
     let key_style = Style::default()
-        .fg(Color::LightCyan)
+        .fg(theme.accent_primary.ratatui())
         .add_modifier(Modifier::BOLD);
-    let desc_style = Style::default().fg(Color::White);
-    let div_style = Style::default().fg(Color::DarkGray);
+    let desc_style = Style::default().fg(theme.text_primary.ratatui());
+    let div_style = Style::default().fg(theme.border.ratatui());
 
     let row = |k1: &str, d1: &'static str, k2: &str, d2: &'static str| {
         Line::from(vec![
@@ -401,7 +442,7 @@ pub fn draw_help_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
         row(&keys.case_split, "Case split {! var !}", &keys.search_about, "Search library lemmas"),
         row(&keys.helper_function, "Generate helper signature", &keys.why_in_scope, "Why symbol is in scope"),
         row(&keys.insert_helper, "Insert helper above lemma", &keys.prompt_normalize, "Normalize expression"),
-        row(&keys.abort, "Abort long Agda command", &scroll_pair, "Scroll Goal/Boundary pane"),
+        row(&keys.narrate_goal, "Narrate goal / error", &scroll_pair, "Scroll Goal/Boundary pane"),
         Line::from(""),
         Line::from(vec![
             Span::styled(format!(" {:<35}", "EDITING & CLIPBOARD"), cat_style),
@@ -417,7 +458,7 @@ pub fn draw_help_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
         row(&keys.cut, "Cut selection", "\\flat \\sharp", "♭ (flat)     ♯ (sharp)"),
         row(&keys.paste, "Paste from clipboard", "\\bigcirc", "◯ (shape / de Rham)"),
         row(&undo_pair, "Undo / Redo (+ reload)", "\\partial \\nabla", "∂ (boundary) ∇ (connection)"),
-        row(&keys.toggle_comment, "Toggle -- line comment", "\\otimes \\oplus", "⊗ (tensor)   ⊕ (direct sum)"),
+        row(&keys.toggle_comment, "Toggle -- line comment", &keys.cycle_theme, "Cycle theme preset"),
         row(&save_quit, "Save / Quit (agda-hott-studio.toml)", &keys.about, "About & License info"),
     ];
 
@@ -429,13 +470,13 @@ pub fn draw_help_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
                 keys.help
             ))
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::Yellow))
-            .style(Style::default().bg(Color::Rgb(18, 22, 30))),
+            .border_style(Style::default().fg(theme.warning.ratatui()))
+            .style(Style::default().bg(theme.bg_base.ratatui())),
     );
     f.render_widget(modal, modal_area);
 }
 
-pub fn draw_about_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
+pub fn draw_about_modal(f: &mut Frame, keys: &KeyBindings, theme: &ThemePalette, full_area: Rect) {
     let modal_width = 64u16.min(full_area.width.saturating_sub(2));
     let modal_height = 14u16.min(full_area.height.saturating_sub(2));
     let modal_area = Rect {
@@ -454,13 +495,13 @@ pub fn draw_about_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
         .unwrap_or("AGPL");
 
     let label_style = Style::default()
-        .fg(Color::Yellow)
+        .fg(theme.warning.ratatui())
         .add_modifier(Modifier::BOLD);
-    let val_style = Style::default().fg(Color::White);
+    let val_style = Style::default().fg(theme.text_primary.ratatui());
     let accent_style = Style::default()
-        .fg(Color::LightCyan)
+        .fg(theme.accent_primary.ratatui())
         .add_modifier(Modifier::BOLD);
-    let dim_style = Style::default().fg(Color::DarkGray);
+    let dim_style = Style::default().fg(theme.text_muted.ratatui());
 
     let lines = vec![
         Line::from(vec![
@@ -468,7 +509,7 @@ pub fn draw_about_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
             Span::styled(
                 format!("Agda HoTT Studio v{}", version),
                 Style::default()
-                    .fg(Color::White)
+                    .fg(theme.text_primary.ratatui())
                     .add_modifier(Modifier::BOLD),
             ),
         ]),
@@ -512,8 +553,8 @@ pub fn draw_about_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
         Block::default()
             .title(format!(" About ({} or Esc to close) ", keys.about))
             .borders(Borders::ALL)
-            .border_style(Style::default().fg(Color::LightCyan))
-            .style(Style::default().bg(Color::Rgb(18, 22, 30))),
+            .border_style(Style::default().fg(theme.accent_primary.ratatui()))
+            .style(Style::default().bg(theme.bg_base.ratatui())),
     );
     f.render_widget(modal, modal_area);
 }

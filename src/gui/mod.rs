@@ -6,6 +6,7 @@ use crate::agda::{AgdaClient, AgdaEvent};
 use crate::app::{AgdaFollowUp, App, AppEffect, PromptKind};
 use crate::collab::CollabSession;
 use crate::config::EditorAction;
+use crate::theme::ThemePalette;
 use crate::CollabMode;
 use anyhow::Result;
 use eframe::egui::{self, text::CCursor, text_selection::CCursorRange};
@@ -97,6 +98,7 @@ pub fn run_gui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
         Ok::<_, anyhow::Error>((app, agda, rx))
     })?;
 
+    let initial_is_dark = app.theme.is_dark;
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
     if let eframe::egui_wgpu::WgpuSetup::CreateNew(ref mut create_new) = wgpu_options.wgpu_setup {
         create_new.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
@@ -115,7 +117,11 @@ pub fn run_gui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
         "Agda HoTT Studio",
         options,
         Box::new(move |cc| {
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            cc.egui_ctx.set_visuals(if initial_is_dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            });
             load_math_fonts(&cc.egui_ctx);
             let gpu_info = describe_wgpu_adapter(cc);
             Ok(Box::new(AgdaGuiApp {
@@ -128,6 +134,7 @@ pub fn run_gui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
                 synced_buf_id: usize::MAX,
                 pending_cursor: None,
                 last_remote_edit: None,
+                last_theme_is_dark: initial_is_dark,
             }))
         }),
     )
@@ -144,6 +151,7 @@ struct AgdaGuiApp {
     synced_buf_id: usize,
     pending_cursor: Option<usize>,
     last_remote_edit: Option<std::time::Instant>,
+    last_theme_is_dark: bool,
 }
 
 impl AgdaGuiApp {
@@ -357,12 +365,40 @@ impl eframe::App for AgdaGuiApp {
         let ctx = ui.ctx().clone();
         self.drain_agda_events();
 
+        if self.app.theme.is_dark != self.last_theme_is_dark {
+            self.last_theme_is_dark = self.app.theme.is_dark;
+            ctx.set_visuals(if self.app.theme.is_dark {
+                egui::Visuals::dark()
+            } else {
+                egui::Visuals::light()
+            });
+        }
+
         if self.synced_buf_id != self.app.buffers.active_id() {
             self.sync_from_rope();
         }
 
         // 1. Intercept `\` Unicode sequences and global shortcuts before TextEdit
         self.intercept_unicode_events(&ctx);
+
+        // Smart Agda layout indentation on Enter when editing directly
+        if !self.app.unicode.is_active() && !self.modal_open() {
+            let enter_pressed = ctx.input_mut(|i| {
+                let pressed = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+                if pressed {
+                    i.events.retain(|ev| !matches!(ev, egui::Event::Text(s) if s == "\n" || s == "\r"));
+                }
+                pressed
+            });
+            if enter_pressed {
+                self.push_edits_to_rope();
+                self.app.insert_newline_with_indent();
+                self.sync_from_rope();
+                if let Some(ref session) = self.app.collab {
+                    session.broadcast_local_text(&self.editor_text);
+                }
+            }
+        }
 
         // 2. Consume configured TOML keybindings when no text-input modal is active
         if !self.app.unicode.is_active()
@@ -371,6 +407,8 @@ impl eframe::App for AgdaGuiApp {
         {
             self.execute_action(&ctx, action);
         }
+
+        let theme = self.app.theme;
 
         // Top Toolbar: Buffer Tabs + Interactive Agda Proof Tactics
         egui::Panel::top("toolbar").show(ui, |ui| {
@@ -424,6 +462,13 @@ impl eframe::App for AgdaGuiApp {
                 {
                     self.app.sketchpad.open = !self.app.sketchpad.open;
                 }
+                if ui
+                    .button(format!("🎨 {} ({})", theme.name, self.app.keys.cycle_theme))
+                    .on_hover_text("Cycle editor theme preset (configured in agda-hott-studio.toml)")
+                    .clicked()
+                {
+                    self.execute_action(&ctx, EditorAction::CycleTheme);
+                }
                 if ui.button(format!("❓ Help ({})", self.app.keys.help)).clicked() {
                     self.execute_action(&ctx, EditorAction::Help);
                 }
@@ -434,17 +479,9 @@ impl eframe::App for AgdaGuiApp {
                 if let Some(ref session) = self.app.collab {
                     ui.separator();
                     let (dot, fill, text_col) = if session.connected {
-                        (
-                            "🟢",
-                            egui::Color32::from_rgb(24, 54, 40),
-                            egui::Color32::from_rgb(166, 227, 161),
-                        )
+                        ("🟢", theme.hole_bg.egui(), theme.success.egui())
                     } else {
-                        (
-                            "🔴",
-                            egui::Color32::from_rgb(68, 28, 36),
-                            egui::Color32::from_rgb(243, 139, 168),
-                        )
+                        ("🔴", theme.error.egui_alpha(45), theme.error.egui())
                     };
                     let badge = egui::Button::new(
                         egui::RichText::new(format!(
@@ -529,7 +566,7 @@ impl eframe::App for AgdaGuiApp {
                 });
                 if let Some(ref sq) = self.app.active_square {
                     let goal_id = self.app.buffers.active().goals.active_goal_id;
-                    draw_cubical_square_gui(ui, sq, goal_id);
+                    draw_cubical_square_gui(ui, sq, goal_id, &theme);
                     ui.add_space(4.0);
                 }
                 egui::ScrollArea::vertical()
@@ -569,6 +606,7 @@ impl eframe::App for AgdaGuiApp {
                 &self.editor_text,
                 self.app.buffers.active(),
                 font_size,
+                &theme,
             );
 
             if self.app.sketchpad.open && !self.app.sketchpad.popped_out {
@@ -576,6 +614,7 @@ impl eframe::App for AgdaGuiApp {
                     ui,
                     &mut self.app.sketchpad,
                     self.app.collab.as_ref(),
+                    &theme,
                 );
                 if let Some(text) = inserted {
                     self.insert_unicode_resolved(&text);
@@ -727,7 +766,8 @@ impl eframe::App for AgdaGuiApp {
                         close_requested = true;
                     }
                     egui::CentralPanel::default().show(ui, |ui| {
-                        popout_inserted = sketchpad::render_gui_sketchpad(ui, pad, collab_ref);
+                        popout_inserted =
+                            sketchpad::render_gui_sketchpad(ui, pad, collab_ref, &theme);
                     });
                 },
             );
@@ -769,18 +809,19 @@ fn draw_cubical_square_gui(
     ui: &mut egui::Ui,
     sq: &crate::cubical::CubicalSquare,
     goal_id: Option<usize>,
+    theme: &ThemePalette,
 ) {
-    use egui::{Align2, Color32, FontId, Pos2, Sense, Stroke, Vec2};
+    use egui::{Align2, FontId, Pos2, Sense, Stroke, Vec2};
 
     let desired_size = Vec2::new(ui.available_width(), 175.0);
     let (rect, _) = ui.allocate_exact_size(desired_size, Sense::hover());
     let painter = ui.painter_at(rect);
 
-    painter.rect_filled(rect, 8.0, Color32::from_rgb(18, 22, 30));
+    painter.rect_filled(rect, 8.0, theme.bg_base.egui());
     painter.rect_stroke(
         rect,
         8.0,
-        Stroke::new(1.0, Color32::from_rgb(42, 51, 70)),
+        Stroke::new(1.0, theme.border.egui()),
         egui::StrokeKind::Inside,
     );
 
@@ -793,8 +834,8 @@ fn draw_cubical_square_gui(
     let tl = Pos2::new(center.x - half_w, center.y - half_h);
     let tr = Pos2::new(center.x + half_w, center.y - half_h);
 
-    let solid_stroke = Stroke::new(2.2, Color32::from_rgb(137, 220, 235));
-    let open_stroke = Stroke::new(2.0, Color32::from_rgb(243, 139, 168));
+    let solid_stroke = Stroke::new(2.2, theme.accent_primary.egui());
+    let open_stroke = Stroke::new(2.0, theme.error.egui());
     let mono_small = FontId::monospace(11.5);
     let mono_bold = FontId::monospace(12.5);
 
@@ -825,7 +866,7 @@ fn draw_cubical_square_gui(
     draw_edge(br, tr, sq.right.is_some());
 
     for corner in [bl, br, tl, tr] {
-        painter.circle_filled(corner, 4.0, Color32::from_rgb(249, 226, 175));
+        painter.circle_filled(corner, 4.0, theme.warning.egui());
     }
 
     let hole_text = match goal_id {
@@ -837,17 +878,17 @@ fn draw_cubical_square_gui(
         Align2::CENTER_CENTER,
         hole_text,
         mono_bold,
-        Color32::from_rgb(166, 227, 161),
+        theme.success.egui(),
     );
 
     let (top_txt, top_col) = match &sq.top {
         Some(e) => (
             format!("{} = i1 ↦ {}", sq.axis_y, e),
-            Color32::from_rgb(205, 214, 244),
+            theme.text_primary.egui(),
         ),
         None => (
             format!("{} = i1 ↦ [OPEN LID]", sq.axis_y),
-            Color32::from_rgb(243, 139, 168),
+            theme.error.egui(),
         ),
     };
     painter.text(
@@ -861,11 +902,11 @@ fn draw_cubical_square_gui(
     let (bot_txt, bot_col) = match &sq.bottom {
         Some(e) => (
             format!("{} = i0 ↦ {}", sq.axis_y, e),
-            Color32::from_rgb(205, 214, 244),
+            theme.text_primary.egui(),
         ),
         None => (
             format!("{} = i0 ↦ [OPEN LID]", sq.axis_y),
-            Color32::from_rgb(243, 139, 168),
+            theme.error.egui(),
         ),
     };
     painter.text(
@@ -879,11 +920,11 @@ fn draw_cubical_square_gui(
     let (left_txt, left_col) = match &sq.left {
         Some(e) => (
             format!("{} = i0\n↦ {}", sq.axis_x, e),
-            Color32::from_rgb(137, 180, 250),
+            theme.type_ctor.egui(),
         ),
         None => (
             format!("{} = i0\n[OPEN]", sq.axis_x),
-            Color32::from_rgb(243, 139, 168),
+            theme.error.egui(),
         ),
     };
     painter.text(
@@ -897,11 +938,11 @@ fn draw_cubical_square_gui(
     let (right_txt, right_col) = match &sq.right {
         Some(e) => (
             format!("{} = i1\n↦ {}", sq.axis_x, e),
-            Color32::from_rgb(137, 180, 250),
+            theme.type_ctor.egui(),
         ),
         None => (
             format!("{} = i1\n[OPEN]", sq.axis_x),
-            Color32::from_rgb(243, 139, 168),
+            theme.error.egui(),
         ),
     };
     painter.text(

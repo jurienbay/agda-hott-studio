@@ -1,6 +1,7 @@
 mod modals;
 
 use crate::app::App;
+use crate::theme::ThemePalette;
 use ratatui::{
     layout::{Constraint, Direction, Layout, Margin, Position, Rect},
     style::{Color, Modifier, Style},
@@ -13,7 +14,33 @@ use ratatui::{
     Frame,
 };
 
+fn map_highlight_style(style: Style, theme: &ThemePalette) -> Style {
+    let map_color = |c: Color| match c {
+        Color::Black => theme.bg_base.ratatui(),
+        Color::Red | Color::LightRed => theme.error.ratatui(),
+        Color::Green | Color::LightGreen => theme.constructor.ratatui(),
+        Color::Yellow | Color::LightYellow => theme.operator.ratatui(),
+        Color::Blue | Color::LightBlue => theme.type_ctor.ratatui(),
+        Color::Magenta | Color::LightMagenta => theme.keyword.ratatui(),
+        Color::Cyan | Color::LightCyan => theme.function.ratatui(),
+        Color::Gray | Color::White => theme.text_primary.ratatui(),
+        Color::DarkGray => theme.comment.ratatui(),
+        other => other,
+    };
+
+    let mut mapped = style;
+    if let Some(fg) = style.fg {
+        mapped = mapped.fg(map_color(fg));
+    }
+    if let Some(bg) = style.bg {
+        mapped = mapped.bg(map_color(bg));
+    }
+    mapped
+}
+
 pub fn draw_ui(f: &mut Frame, app: &mut App) {
+    let theme = app.theme;
+
     let root = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(1), Constraint::Length(1)])
@@ -69,11 +96,16 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
     let goal_lines = app.goal_display.lines().count().max(1);
     f.render_widget(
         Paragraph::new(app.goal_display.as_str())
+            .style(
+                Style::default()
+                    .fg(theme.text_primary.ratatui())
+                    .bg(theme.bg_base.ratatui()),
+            )
             .block(
                 Block::default()
                     .title(goal_title)
                     .borders(Borders::ALL)
-                    .border_style(Style::default().fg(Color::Cyan)),
+                    .border_style(Style::default().fg(theme.accent_primary.ratatui())),
             )
             .wrap(Wrap { trim: false })
             .scroll((app.goal_scroll, 0)),
@@ -90,8 +122,8 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
                 .end_symbol(Some("▼"))
                 .track_symbol(Some("│"))
                 .thumb_symbol("█")
-                .thumb_style(Style::default().fg(Color::Cyan))
-                .track_style(Style::default().fg(Color::DarkGray)),
+                .thumb_style(Style::default().fg(theme.accent_primary.ratatui()))
+                .track_style(Style::default().fg(theme.border.ratatui())),
             right[0].inner(Margin {
                 vertical: 1,
                 horizontal: 0,
@@ -103,10 +135,16 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
     // Bottom-Right: Normalizer / Type Inference / Errors
     f.render_widget(
         Paragraph::new(app.scratch_display.as_str())
+            .style(
+                Style::default()
+                    .fg(theme.text_primary.ratatui())
+                    .bg(theme.bg_base.ratatui()),
+            )
             .block(
                 Block::default()
                     .title(" Normalizer / Type Inference / Errors ")
-                    .borders(Borders::ALL),
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(theme.border.ratatui())),
             )
             .wrap(Wrap { trim: false }),
         right[1],
@@ -123,38 +161,39 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
         .unwrap_or(&app.unicode);
 
     if active_unicode.is_active() {
-        modals::draw_unicode_popup(f, active_unicode, editor_area);
+        modals::draw_unicode_popup(f, active_unicode, &theme, editor_area);
     }
     if let Some(ref mut outline) = app.outline {
-        modals::draw_outline_modal(f, outline, f.area());
+        modals::draw_outline_modal(f, outline, &theme, f.area());
     }
     if let Some(ref mut switcher) = app.switcher {
-        modals::draw_switcher_modal(f, switcher, f.area());
+        modals::draw_switcher_modal(f, switcher, &theme, f.area());
     }
     if let Some(ref mut search) = app.search_about {
-        modals::draw_search_about_modal(f, search, f.area());
+        modals::draw_search_about_modal(f, search, &theme, f.area());
     }
     if app.show_help {
-        modals::draw_help_modal(f, &app.keys, f.area());
+        modals::draw_help_modal(f, &app.keys, &theme, f.area());
     }
     if app.show_about {
-        modals::draw_about_modal(f, &app.keys, f.area());
+        modals::draw_about_modal(f, &app.keys, &theme, f.area());
     }
 }
 
 fn draw_buffer_tabs(f: &mut Frame, app: &App, area: Rect) {
-    let mut spans = Vec::with_capacity(app.buffers.len() * 2 + 2);
+    let theme = app.theme;
+    let mut spans = Vec::with_capacity(app.buffers.len() * 2 + 3);
     for (buf, is_active) in app.buffers.iter_tabs() {
         let dirty = if buf.dirty { "*" } else { "" };
         let style = if is_active {
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Cyan)
+                .fg(theme.bg_base.ratatui())
+                .bg(theme.accent_primary.ratatui())
                 .add_modifier(Modifier::BOLD)
         } else {
             Style::default()
-                .fg(Color::Gray)
-                .bg(Color::Rgb(24, 28, 36))
+                .fg(theme.text_muted.ratatui())
+                .bg(theme.bg_surface.ratatui())
         };
         spans.push(Span::styled(
             format!(" {}{} ", buf.display_name(), dirty),
@@ -165,26 +204,34 @@ fn draw_buffer_tabs(f: &mut Frame, app: &App, area: Rect) {
 
     let pad_style = if app.sketchpad.open {
         Style::default()
-            .fg(Color::Black)
-            .bg(Color::LightCyan)
+            .fg(theme.bg_base.ratatui())
+            .bg(theme.accent_primary.ratatui())
             .add_modifier(Modifier::BOLD)
     } else {
         Style::default()
-            .fg(Color::LightCyan)
-            .bg(Color::Rgb(24, 28, 36))
+            .fg(theme.accent_primary.ratatui())
+            .bg(theme.bg_surface.ratatui())
     };
     spans.push(Span::styled(
         format!(" [✍ Pad ({})] ", app.keys.toggle_sketchpad),
         pad_style,
     ));
 
+    spans.push(Span::styled(
+        format!(" [🎨 {}] ", theme.name),
+        Style::default()
+            .fg(theme.accent_secondary.ratatui())
+            .bg(theme.bg_surface.ratatui()),
+    ));
+
     f.render_widget(
-        Paragraph::new(Line::from(spans)).style(Style::default().bg(Color::Rgb(16, 18, 24))),
+        Paragraph::new(Line::from(spans)).style(Style::default().bg(theme.bg_base.ratatui())),
         area,
     );
 }
 
 fn draw_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
+    let theme = app.theme;
     let modal_open = app.outline.is_some()
         || app.switcher.is_some()
         || app.search_about.is_some()
@@ -207,8 +254,8 @@ fn draw_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
             Paragraph::new(Line::from(Span::styled(
                 full,
                 Style::default()
-                    .fg(Color::Black)
-                    .bg(Color::LightCyan)
+                    .fg(theme.bg_base.ratatui())
+                    .bg(theme.accent_primary.ratatui())
                     .add_modifier(Modifier::BOLD),
             ))),
             area,
@@ -236,7 +283,9 @@ fn draw_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
         f.render_widget(
             Paragraph::new(Line::from(Span::styled(
                 text,
-                Style::default().add_modifier(Modifier::REVERSED),
+                Style::default()
+                    .fg(theme.text_primary.ratatui())
+                    .bg(theme.bg_surface.ratatui()),
             ))),
             area,
         );
@@ -244,6 +293,7 @@ fn draw_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_editor_pane(f: &mut Frame, app: &mut App, area: Rect) {
+    let theme = app.theme;
     let compact = app.keys.font_size <= 12.0;
     let gutter_width: u16 = if compact { 4 } else { 6 };
     let inner_height = area.height.saturating_sub(2) as usize;
@@ -265,15 +315,19 @@ fn draw_editor_pane(f: &mut Frame, app: &mut App, area: Rect) {
         let is_cur = idx == cursor_line;
         let num_style = if is_cur {
             Style::default()
-                .fg(Color::Yellow)
+                .fg(theme.warning.ratatui())
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(theme.comment.ratatui())
         };
         let base_style = if is_cur {
-            Style::default().bg(Color::Rgb(28, 32, 42))
+            Style::default()
+                .fg(theme.text_primary.ratatui())
+                .bg(theme.bg_surface.ratatui())
         } else {
             Style::default()
+                .fg(theme.text_primary.ratatui())
+                .bg(theme.bg_base.ratatui())
         };
 
         let line_num = if compact {
@@ -305,7 +359,14 @@ fn draw_editor_pane(f: &mut Frame, app: &mut App, area: Rect) {
         format!(" {}{} ", buf.file_path.display(), dirty)
     };
     f.render_widget(
-        Paragraph::new(visible_lines).block(Block::default().title(title).borders(Borders::ALL)),
+        Paragraph::new(visible_lines)
+            .style(Style::default().bg(theme.bg_base.ratatui()))
+            .block(
+                Block::default()
+                    .title(title)
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(theme.border.ratatui())),
+            ),
         area,
     );
 
@@ -320,8 +381,8 @@ fn draw_editor_pane(f: &mut Frame, app: &mut App, area: Rect) {
                 .end_symbol(Some("▼"))
                 .track_symbol(Some("│"))
                 .thumb_symbol("█")
-                .thumb_style(Style::default().fg(Color::LightCyan))
-                .track_style(Style::default().fg(Color::DarkGray)),
+                .thumb_style(Style::default().fg(theme.accent_primary.ratatui()))
+                .track_style(Style::default().fg(theme.border.ratatui())),
             area.inner(Margin {
                 vertical: 1,
                 horizontal: 0,
@@ -363,6 +424,7 @@ fn style_line_window(
     h_scroll: usize,
     viewport_width: usize,
 ) -> Vec<Span<'static>> {
+    let theme = app.theme;
     let len = clean_line.chars().count();
     if len == 0 || viewport_width == 0 {
         return vec![Span::styled(String::new(), base_style)];
@@ -372,7 +434,7 @@ fn style_line_window(
     let buf = app.buffers.active();
     let mut styles = vec![base_style; len];
 
-    // 1. Semantic syntax highlighting
+    // 1. Semantic syntax highlighting mapped through active theme
     for hl in buf
         .highlighter
         .spans
@@ -382,8 +444,9 @@ fn style_line_window(
     {
         let s = hl.range.start.saturating_sub(line_start);
         let e = (hl.range.end - line_start).min(len);
+        let themed = map_highlight_style(hl.style, &theme);
         for st in &mut styles[s..e] {
-            *st = base_style.patch(hl.style);
+            *st = base_style.patch(themed);
         }
     }
 
@@ -395,20 +458,20 @@ fn style_line_window(
         let s = sel_s.saturating_sub(line_start);
         let e = (sel_e - line_start).min(len);
         let sel_style = Style::default()
-            .fg(Color::White)
-            .bg(Color::Rgb(58, 82, 128))
+            .fg(theme.bg_base.ratatui())
+            .bg(theme.type_ctor.ratatui())
             .add_modifier(Modifier::BOLD);
         styles[s..e].fill(sel_style);
     }
 
     // 3. `{! !}` goal highlight
     let active_goal = Style::default()
-        .fg(Color::Black)
-        .bg(Color::Cyan)
+        .fg(theme.bg_base.ratatui())
+        .bg(theme.accent_primary.ratatui())
         .add_modifier(Modifier::BOLD);
     let inactive_goal = Style::default()
-        .fg(Color::LightCyan)
-        .bg(Color::Rgb(22, 48, 62))
+        .fg(theme.hole_fg.ratatui())
+        .bg(theme.hole_bg.ratatui())
         .add_modifier(Modifier::BOLD);
 
     for goal in buf
@@ -459,17 +522,18 @@ fn style_line_window(
 }
 
 fn draw_tui_sketchpad(f: &mut Frame, app: &App, area: Rect) {
+    let theme = app.theme;
     let mut title_spans = vec![Span::styled(
         " ✍ Pen Pad ",
         Style::default()
-            .fg(Color::LightCyan)
+            .fg(theme.accent_primary.ratatui())
             .add_modifier(Modifier::BOLD),
     )];
 
     if app.sketchpad.tokens.is_empty() {
         title_spans.push(Span::styled(
-            "(write left-to-right; Enter: Insert All | Backspace: Undo | Esc: Close) ",
-            Style::default().fg(Color::DarkGray),
+            "(write left-to-right; Enter: Insert All | Ctrl+Z/Y: Undo/Redo | Esc: Close) ",
+            Style::default().fg(theme.text_muted.ratatui()),
         ));
     } else {
         let preview: String = app
@@ -482,22 +546,26 @@ fn draw_tui_sketchpad(f: &mut Frame, app: &App, area: Rect) {
         title_spans.push(Span::styled(
             format!(" [⏎ Insert: {}] ", preview),
             Style::default()
-                .fg(Color::Black)
-                .bg(Color::Green)
+                .fg(theme.bg_base.ratatui())
+                .bg(theme.success.ratatui())
                 .add_modifier(Modifier::BOLD),
         ));
         title_spans.push(Span::styled(
             " [Clear] ",
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(theme.warning.ratatui()),
         ));
     }
 
+    let ink_local = theme.ink_local.ratatui();
+    let ink_active = theme.ink_active.ratatui();
+
     let canvas = Canvas::default()
+        .background_color(theme.bg_base.ratatui())
         .block(
             Block::default()
                 .title(Line::from(title_spans))
                 .borders(Borders::ALL)
-                .border_style(Style::default().fg(Color::LightCyan)),
+                .border_style(Style::default().fg(theme.accent_primary.ratatui())),
         )
         .marker(Marker::Braille)
         .x_bounds([0.0, 1.0])
@@ -510,7 +578,7 @@ fn draw_tui_sketchpad(f: &mut Frame, app: &App, area: Rect) {
                         y1: (1.0 - win[0].y) as f64,
                         x2: win[1].x as f64,
                         y2: (1.0 - win[1].y) as f64,
-                        color: Color::LightCyan,
+                        color: ink_local,
                     });
                 }
             }
@@ -520,7 +588,7 @@ fn draw_tui_sketchpad(f: &mut Frame, app: &App, area: Rect) {
                     y1: (1.0 - win[0].y) as f64,
                     x2: win[1].x as f64,
                     y2: (1.0 - win[1].y) as f64,
-                    color: Color::Yellow,
+                    color: ink_active,
                 });
             }
         });

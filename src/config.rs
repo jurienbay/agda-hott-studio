@@ -1,3 +1,4 @@
+use crate::theme::ThemeOverrides;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,8 @@ macro_rules! define_keybindings {
         pub struct KeyBindings {
             pub font_size: f32,
             pub relay_url: String,
+            pub theme: String,
+            pub theme_colors: ThemeOverrides,
             $( pub $field: String, )*
         }
 
@@ -24,6 +27,8 @@ macro_rules! define_keybindings {
                 Self {
                     font_size: 15.0,
                     relay_url: "ws://127.0.0.1:9420".into(),
+                    theme: "catppuccin-mocha".into(),
+                    theme_colors: ThemeOverrides::default(),
                     $( $field: $default.into(), )*
                 }
             }
@@ -51,6 +56,7 @@ define_keybindings! {
     WhyInScope       => why_in_scope     : "Alt+?",
     SearchAbout      => search_about     : "Alt+s",
     NarrateGoal      => narrate_goal     : "Alt+r",
+    CycleTheme       => cycle_theme      : "Alt+t",
     InsertHole       => insert_hole      : "Ctrl+b",
     DeleteLine       => delete_line      : "Ctrl+k",
     ToggleComment    => toggle_comment   : "Ctrl+/",
@@ -97,7 +103,7 @@ impl KeyBindings {
 
         let defaults = Self::default();
         if let Ok(serialized) = toml::to_string_pretty(&defaults) {
-            let header = "# Agda HoTT Studio Keybindings & Settings\n# Format examples: \"Ctrl+l\", \"Alt+Left\", \"F1\", \"Shift+F1\", \"Tab\", \"Esc\"\n# Set relay_url = \"wss://example.com\" so `--room <name>` connects automatically.\n\n";
+            let header = "# Agda HoTT Studio Keybindings, Theme & Settings\n# Presets: \"catppuccin-mocha\", \"tokyo-night\", \"gruvbox-dark\", \"catppuccin-latte\"\n# Optional [theme_colors] overrides accept 6-digit hex strings like keyword = \"#cba6f7\"\n\n";
             let _ = fs::write(&local_path, format!("{}{}", header, serialized));
         }
         defaults
@@ -139,6 +145,8 @@ pub fn matches_key_spec(key: &KeyEvent, spec: &str) -> bool {
             "s" => Some('ß'),
             "d" => Some('∂'),
             "v" => Some('√'),
+            "r" => Some('®'),
+            "t" => Some('†'),
             "?" => Some('¿'),
             _ => None,
         };
