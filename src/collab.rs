@@ -191,10 +191,12 @@ impl CollabSession {
                             color,
                         });
                         // Send our state vector so the peer can reply with missing updates
-                        let sv = {
-                            let d = doc_in.lock().unwrap();
-                            d.transact().state_vector().encode_v1()
-                        };
+                        let sv = doc_in
+                            .lock()
+                            .expect("doc lock poisoned")
+                            .transact()
+                            .state_vector()
+                            .encode_v1();
                         let _ = out_reply.send(CollabMsg::SyncStep1 {
                             peer_id,
                             state_vector: sv,
@@ -205,10 +207,11 @@ impl CollabSession {
                         state_vector,
                     } if pid != peer_id => {
                         if let Ok(sv) = StateVector::decode_v1(&state_vector) {
-                            let diff = {
-                                let d = doc_in.lock().unwrap();
-                                d.transact().encode_diff_v1(&sv)
-                            };
+                            let diff = doc_in
+                                .lock()
+                                .expect("doc lock poisoned")
+                                .transact()
+                                .encode_diff_v1(&sv);
                             let _ = out_reply.send(CollabMsg::SyncUpdate {
                                 peer_id,
                                 update: diff,
@@ -221,14 +224,13 @@ impl CollabSession {
                     } if pid != peer_id => {
                         if let Ok(upd) = Update::decode_v1(&update) {
                             let full_text = {
-                                let d = doc_in.lock().unwrap();
+                                let d = doc_in.lock().expect("doc lock poisoned");
                                 let text_ref = d.get_or_insert_text("agda_buffer");
                                 {
                                     let mut txn = d.transact_mut();
                                     let _ = txn.apply_update(upd);
                                 }
-                                let rtxn = d.transact();
-                                text_ref.get_string(&rtxn)
+                                text_ref.get_string(&d.transact())
                             };
                             let _ = ev_tx.send(RemoteCollabEvent::TextUpdated(full_text));
                         }
@@ -281,10 +283,12 @@ impl CollabSession {
             name: peer_name.clone(),
             color: peer_color,
         });
-        let sv = {
-            let d = doc.lock().unwrap();
-            d.transact().state_vector().encode_v1()
-        };
+        let sv = doc
+            .lock()
+            .expect("doc lock poisoned")
+            .transact()
+            .state_vector()
+            .encode_v1();
         let _ = out_tx.send(CollabMsg::SyncStep1 {
             peer_id,
             state_vector: sv,
@@ -308,12 +312,9 @@ impl CollabSession {
     /// edits on the same line merge cleanly without duplicating text.
     pub fn broadcast_local_text(&self, new_text: &str) {
         let update_bytes = {
-            let d = self.doc.lock().unwrap();
+            let d = self.doc.lock().expect("doc lock poisoned");
             let text_ref = d.get_or_insert_text("agda_buffer");
-            let current = {
-                let rtxn = d.transact();
-                text_ref.get_string(&rtxn)
-            };
+            let current = text_ref.get_string(&d.transact());
             if current == new_text {
                 return;
             }
@@ -322,13 +323,11 @@ impl CollabSession {
             let old_u16: Vec<u16> = current.encode_utf16().collect();
             let new_u16: Vec<u16> = new_text.encode_utf16().collect();
 
-            let mut prefix = 0usize;
-            while prefix < old_u16.len()
-                && prefix < new_u16.len()
-                && old_u16[prefix] == new_u16[prefix]
-            {
-                prefix += 1;
-            }
+            let mut prefix = old_u16
+                .iter()
+                .zip(&new_u16)
+                .take_while(|(a, b)| a == b)
+                .count();
 
             let mut old_end = old_u16.len();
             let mut new_end = new_u16.len();
