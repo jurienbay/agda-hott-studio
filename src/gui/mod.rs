@@ -428,13 +428,37 @@ impl eframe::App for AgdaGuiApp {
 
                 if let Some(ref session) = self.app.collab {
                     ui.separator();
-                    let peer_names: Vec<&str> = std::iter::once(session.peer_name.as_str())
-                        .chain(session.peers.values().map(|p| p.name.as_str()))
-                        .collect();
-                    ui.colored_label(
-                        egui::Color32::from_rgb(166, 227, 161),
-                        format!("🌐 {} [{}]", session.endpoint_label, peer_names.join(", ")),
-                    );
+                    let (dot, fill, text_col) = if session.connected {
+                        (
+                            "🟢",
+                            egui::Color32::from_rgb(24, 54, 40),
+                            egui::Color32::from_rgb(166, 227, 161),
+                        )
+                    } else {
+                        (
+                            "🔴",
+                            egui::Color32::from_rgb(68, 28, 36),
+                            egui::Color32::from_rgb(243, 139, 168),
+                        )
+                    };
+                    let badge = egui::Button::new(
+                        egui::RichText::new(format!(
+                            "{} {} ({} online)",
+                            dot,
+                            session.endpoint_label,
+                            session.peers.len() + 1
+                        ))
+                        .color(text_col)
+                        .strong(),
+                    )
+                    .fill(fill);
+                    if ui
+                        .add(badge)
+                        .on_hover_text("Click to inspect connection status & copy invite command")
+                        .clicked()
+                    {
+                        self.app.show_collab = !self.app.show_collab;
+                    }
                 }
             });
         });

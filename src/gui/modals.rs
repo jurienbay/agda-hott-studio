@@ -224,7 +224,84 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiM
         }
     }
 
-    // 6. Keybinding Reference Modal (`F1`)
+    // 6. Collaborative Blackboard Status & Invite Window (Toolbar Room Pill)
+    if app.show_collab {
+        if let Some(ref session) = app.collab {
+            let mut open = true;
+            let mut copy_invite = None;
+
+            egui::Window::new("🌐 Collaborative Blackboard Status")
+                .open(&mut open)
+                .collapsible(false)
+                .default_width(540.0)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong("Connection:");
+                        if session.connected {
+                            ui.colored_label(
+                                Color32::from_rgb(166, 227, 161),
+                                "● Connected (CRDT + Live Ink active)",
+                            );
+                        } else {
+                            ui.colored_label(
+                                Color32::from_rgb(243, 139, 168),
+                                "● Disconnected from relay",
+                            );
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.strong("Endpoint:");
+                        ui.monospace(&session.endpoint_label);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.strong("Your Identity:");
+                        ui.monospace(format!(
+                            "{} (ID {:04x})",
+                            session.peer_name,
+                            session.peer_id & 0xFFFF
+                        ));
+                    });
+
+                    ui.separator();
+                    ui.strong("Invite Collaborator:");
+                    ui.horizontal_wrapped(|ui| {
+                        ui.monospace(&session.invite_cmd);
+                        if ui.button("📋 Copy").clicked() {
+                            copy_invite = Some(session.invite_cmd.clone());
+                        }
+                    });
+
+                    ui.separator();
+                    ui.strong(format!("Connected Peers ({}):", session.peers.len() + 1));
+                    ui.label(format!("• {} (you)", session.peer_name));
+                    for (pid, peer) in &session.peers {
+                        let col = Color32::from_rgb(peer.color[0], peer.color[1], peer.color[2]);
+                        let goal_info = match peer.active_goal {
+                            Some(g) => format!("working in ?{}", g),
+                            None => format!("char {}", peer.cursor_char),
+                        };
+                        ui.colored_label(
+                            col,
+                            format!("• {} ({:04x}) — {}", peer.name, pid & 0xFFFF, goal_info),
+                        );
+                    }
+                });
+
+            if let Some(cmd) = copy_invite {
+                if let Some(ref mut cb) = app.clipboard {
+                    let _ = cb.set_text(cmd);
+                    app.status_msg = "Copied collab invite command to clipboard ✓".into();
+                }
+            }
+            if !open {
+                app.show_collab = false;
+            }
+        } else {
+            app.show_collab = false;
+        }
+    }
+
+    // 7. Keybinding Reference Modal (`F1`)
     if app.show_help {
         let mut open = true;
         egui::Window::new("Agda HoTT Studio — Keybindings (agda-hott-studio.toml)")
@@ -263,7 +340,7 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiM
         }
     }
 
-    // 7. About Modal (`Shift+F1`)
+    // 8. About Modal (`Shift+F1`)
     if app.show_about {
         let mut open = true;
         egui::Window::new("About Agda HoTT Studio")

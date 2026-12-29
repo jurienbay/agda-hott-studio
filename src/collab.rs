@@ -81,6 +81,7 @@ pub enum RemoteCollabEvent {
         points: Vec<(f32, f32, f32)>,
     },
     RemoteClearPad,
+    Disconnected(String),
 }
 
 pub struct CollabSession {
@@ -88,6 +89,8 @@ pub struct CollabSession {
     pub peer_name: String,
     pub peer_color: [u8; 3],
     pub endpoint_label: String,
+    pub invite_cmd: String,
+    pub connected: bool,
     doc: Arc<Mutex<Doc>>,
     out_tx: mpsc::UnboundedSender<CollabMsg>,
     pub rx: mpsc::UnboundedReceiver<RemoteCollabEvent>,
@@ -115,10 +118,25 @@ impl CollabSession {
         let local_url = format!("ws://127.0.0.1:{}", local_addr.port());
         let mut session = Self::join(&local_url, initial_text).await?;
         session.endpoint_label = format!("Hosting {}", local_addr);
+        session.invite_cmd = format!("agda-hott-studio --gui --join ws://{}", local_addr);
         Ok(session)
     }
 
-    /// Connects to a collaborative room WebSocket URL (e.g. `ws://host:9420`).
+    /// Connects to a named room on a public or local WebSocket relay (`ws://` or `wss://`).
+    pub async fn join_room(relay_url: &str, room: &str, initial_text: &str) -> Result<Self> {
+        let base = relay_url.trim_end_matches('/');
+        let clean_room = room.trim_matches('/');
+        let full_url = format!("{}/room/{}", base, clean_room);
+        let mut session = Self::join(&full_url, initial_text).await?;
+        session.endpoint_label = format!("Room '{}' ({})", clean_room, base);
+        session.invite_cmd = format!(
+            "agda-hott-studio --gui --relay {} --room {}",
+            base, clean_room
+        );
+        Ok(session)
+    }
+
+    /// Connects to a collaborative room WebSocket URL (`ws://` or `wss://`).
     pub async fn join(ws_url: &str, initial_text: &str) -> Result<Self> {
         let (ws_stream, _) = connect_async(ws_url)
             .await
@@ -252,6 +270,9 @@ impl CollabSession {
                     _ => {}
                 }
             }
+            let _ = ev_tx.send(RemoteCollabEvent::Disconnected(
+                "Relay connection closed".into(),
+            ));
         });
 
         // Announce presence and request initial sync
@@ -274,21 +295,13 @@ impl CollabSession {
             peer_name,
             peer_color,
             endpoint_label: format!("Connected to {}", ws_url),
+            invite_cmd: format!("agda-hott-studio --gui --join {}", ws_url),
+            connected: true,
             doc,
             out_tx,
             rx: ev_rx,
             peers: HashMap::new(),
         })
-    }
-
-    /// Connects to a named room on a public or local WebSocket relay (`ws://` or `wss://`).
-    pub async fn join_room(relay_url: &str, room: &str, initial_text: &str) -> Result<Self> {
-        let base = relay_url.trim_end_matches('/');
-        let clean_room = room.trim_matches('/');
-        let full_url = format!("{}/room/{}", base, clean_room);
-        let mut session = Self::join(&full_url, initial_text).await?;
-        session.endpoint_label = format!("Room '{}' ({})", clean_room, base);
-        Ok(session)
     }
 
     /// Broadcasts a local buffer edit into the `yrs` CRDT document.

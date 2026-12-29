@@ -80,6 +80,7 @@ pub struct App {
     pub switcher: Option<FileSwitcher>,
     pub show_help: bool,
     pub show_about: bool,
+    pub show_collab: bool,
     pub search_about: Option<SearchAboutState>,
     pub all_goals_summary: String,
     pub goal_display: String,
@@ -112,6 +113,7 @@ impl App {
             switcher: None,
             show_help: false,
             show_about: false,
+            show_collab: false,
             search_about: None,
             all_goals_summary: String::new(),
             goal_display: "Press Load (default Ctrl+L) to typecheck & load goals.".into(),
@@ -273,6 +275,8 @@ impl App {
         true
     }
 
+    /// Drains inbound CRDT & blackboard messages from peers.
+    /// Returns `true` when the active `.agda` buffer text was updated remotely.
     pub fn poll_collab(&mut self) -> bool {
         let Some(ref mut session) = self.collab else {
             return false;
@@ -337,6 +341,10 @@ impl App {
                     for peer in session.peers.values_mut() {
                         peer.live_stroke.clear();
                     }
+                }
+                RemoteCollabEvent::Disconnected(reason) => {
+                    session.connected = false;
+                    self.status_msg = format!("⚠ Collab disconnected: {}", reason);
                 }
             }
         }
@@ -491,7 +499,9 @@ impl App {
 
         match action {
             EditorAction::Quit => {
-                if self.show_about {
+                if self.show_collab {
+                    self.show_collab = false;
+                } else if self.show_about {
                     self.show_about = false;
                 } else if self.show_help {
                     self.show_help = false;
