@@ -4,7 +4,7 @@ agda-hott-studio \- Agda HoTT Studio: terminal and native GPU-accelerated intera
 .SH SYNOPSIS
 .B agda-hott-studio
 [\fB\-\-tui\fR | \fB\-\-gui\fR]
-[\fB\-\-host\fR \fIADDR\fR | \fB\-\-join\fR \fIWS_URL\fR]
+[\fB\-\-host\fR \fIADDR\fR | \fB\-\-join\fR \fIWS_URL\fR | \fB\-\-room\fR \fINAME\fR [\fB\-\-relay\fR \fIWS_URL\fR]]
 [\fIFILE.agda\fR]
 .br
 .B agda-hott-studio
@@ -25,13 +25,50 @@ Launch the terminal user interface (default).
 Launch the native \fBwgpu\fR-accelerated desktop graphical interface.
 .TP
 .BI \-\-host " ADDR"
-Start an embedded WebSocket CRDT relay server bound to \fIADDR\fR (for example \fB0.0.0.0:9420\fR) and join it locally for near real-time collaborative code editing and shared Pen Scratchpad blackboarding.
+Start an embedded WebSocket CRDT relay server bound to \fIADDR\fR (for example \fB0.0.0.0:9420\fR) and join it locally. Best on a LAN, VPN, or behind a tunnel when you have a directly reachable IP or port.
 .TP
 .BI \-\-join " WS_URL"
-Connect to an existing collaborative blackboard session at \fIWS_URL\fR (for example \fBws://127.0.0.1:9420\fR).
+Connect directly to an existing collaborative WebSocket endpoint at \fIWS_URL\fR (for example \fBws://192.168.1.10:9420\fR).
+.TP
+.BI \-\-room " NAME"
+Join a named collaborative room on a shared relay server (\fBws://\fR or \fBwss://\fR). Both collaborators make outbound connections to the same room name, allowing sessions to work across home or campus NAT firewalls without port forwarding.
+.TP
+.BI \-\-relay " WS_URL"
+Base WebSocket URL of the
+.BR agda-hott-relay (1)
+server used by \fB\-\-room\fR (for example \fBwss://example.com\fR). Overrides \fBAGDA_HOTT_RELAY\fR (default: \fBws://127.0.0.1:9420\fR).
 .TP
 .BR \-h ", " \-\-help
 Print usage summary and exit.
+.SH COLLABORATION & NAT TRAVERSAL
+Choose between direct hosting and a room relay depending on your network:
+.TP
+.B Same LAN or VPN (\-\-host / \-\-join)
+Host directly on your machine without running a separate relay service:
+.PP
+.RS 8
+.nf
+# Peer A (host)
+agda-hott-studio \-\-gui \-\-host 0.0.0.0:9420 U1Photon.agda
+
+# Peer B (join Peer A directly)
+agda-hott-studio \-\-gui \-\-join ws://192.168.1.10:9420 U1Photon.agda
+.fi
+.RE
+.TP
+.B Across Internet / NAT Firewalls (\-\-room + \-\-relay)
+When both peers are behind home or university NATs, run
+.BR agda-hott-relay (1)
+on a reachable server (or TLS reverse proxy) and join the same room name via outbound \fBwss://\fR connections:
+.PP
+.RS 8
+.nf
+# Both Peer A and Peer B run:
+agda-hott-studio \-\-gui \-\-relay wss://example.com \-\-room u1-photon U1Photon.agda
+.fi
+.RE
+.PP
+In \fB\-\-gui\fR mode, clicking the live room badge in the top toolbar opens the \fBCollaborative Blackboard Status\fR window showing connection health, active peers, and a one-click \fBCopy\fR button for the invite command.
 .SH DEFAULT KEYBINDINGS
 All keybindings and \fBfont_size\fR (default \fB15.0\fR, which also adjusts TUI pane density) are configurable in \fIagda-hott-studio.toml\fR and viewable inside the application by pressing \fBF1\fR.
 .SS Proof Tactics & Inspection
@@ -105,6 +142,10 @@ Undo / Redo buffer edits and reload Agda state.
 Extend text selection, copy to system clipboard, cut selection, and paste from clipboard.
 .SH UNICODE INPUT
 Typing \fB\\\fR opens a searchable popup of HoTT, Cubical, and theoretical physics symbols (such as \fB\\to\fR \(-> \(->, \fB\\==\fR \(-> \(==, \fB\\flat\fR \(-> \u266D, \fB\\sharp\fR \(-> \u266F, \fB\\bigcirc\fR \(-> \u25EF, \fB\\partial\fR \(-> \(pd, \fB\\nabla\fR \(-> \(gr, \fB\\otimes\fR \(-> \(c*, \fB\\hbar\fR \(-> \u210F). Press \fBTab\fR, \fBEnter\fR, or \fBSpace\fR to commit the selected symbol, or \fBEsc\fR to insert the literal backslash sequence.
+.SH ENVIRONMENT
+.TP
+.B AGDA_HOTT_RELAY
+Default WebSocket relay URL used when \fB\-\-room\fR is passed without \fB\-\-relay\fR (for example \fBwss://example.com\fR).
 .SH FILES
 .TP
 .I ./agda-hott-studio.toml
