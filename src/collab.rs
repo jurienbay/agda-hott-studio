@@ -281,6 +281,16 @@ impl CollabSession {
         })
     }
 
+    /// Connects to a named room on a public or local WebSocket relay (`ws://` or `wss://`).
+    pub async fn join_room(relay_url: &str, room: &str, initial_text: &str) -> Result<Self> {
+        let base = relay_url.trim_end_matches('/');
+        let clean_room = room.trim_matches('/');
+        let full_url = format!("{}/room/{}", base, clean_room);
+        let mut session = Self::join(&full_url, initial_text).await?;
+        session.endpoint_label = format!("Room '{}' ({})", clean_room, base);
+        Ok(session)
+    }
+
     /// Broadcasts a local buffer edit into the `yrs` CRDT document.
     pub fn broadcast_local_text(&self, new_text: &str) {
         let update_bytes = {

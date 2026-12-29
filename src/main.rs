@@ -41,11 +41,15 @@ pub enum CollabMode {
     None,
     Host(String),
     Join(String),
+    Room { relay_url: String, room: String },
 }
 
 fn parse_args() -> (FrontendMode, CollabMode, PathBuf) {
     let mut mode = FrontendMode::Tui;
     let mut collab_mode = CollabMode::None;
+    let mut room_arg: Option<String> = None;
+    let mut relay_arg = std::env::var("AGDA_HOTT_RELAY")
+        .unwrap_or_else(|_| "ws://127.0.0.1:9420".to_string());
     let mut file_arg = None;
 
     let mut args = env::args().skip(1);
@@ -63,14 +67,29 @@ fn parse_args() -> (FrontendMode, CollabMode, PathBuf) {
                     .unwrap_or_else(|| "ws://127.0.0.1:9420".to_string());
                 collab_mode = CollabMode::Join(url);
             }
+            "--room" => {
+                room_arg = Some(args.next().unwrap_or_else(|| "default".to_string()));
+            }
+            "--relay" => {
+                if let Some(url) = args.next() {
+                    relay_arg = url;
+                }
+            }
             "--help" | "-h" => {
                 println!(
-                    "Usage: agda-hott-studio [--tui | --gui] [--host ADDR | --join WS_URL] [FILE.agda]"
+                    "Usage: agda-hott-studio [--tui | --gui] [--host ADDR | --join WS_URL | --room NAME [--relay WS_URL]] [FILE.agda]"
                 );
                 std::process::exit(0);
             }
             other => file_arg = Some(other.to_string()),
         }
+    }
+
+    if let Some(room) = room_arg {
+        collab_mode = CollabMode::Room {
+            relay_url: relay_arg,
+            room,
+        };
     }
 
     let path = PathBuf::from(file_arg.unwrap_or_else(|| "Sandbox.agda".to_string()));
@@ -94,6 +113,9 @@ async fn run_tui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
         CollabMode::None => None,
         CollabMode::Host(addr) => Some(CollabSession::host(&addr, &initial_text).await?),
         CollabMode::Join(url) => Some(CollabSession::join(&url, &initial_text).await?),
+        CollabMode::Room { relay_url, room } => {
+            Some(CollabSession::join_room(&relay_url, &room, &initial_text).await?)
+        }
     };
     if let Some(ref session) = app.collab {
         app.status_msg = format!("🌐 {} | {}", session.endpoint_label, app.status_msg);

@@ -1,0 +1,19 @@
+[Unit]
+Description=Agda HoTT Studio Collaborative Blackboard Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/agda-hott-relay 0.0.0.0:9420
+Environment=RELAY_BIND=0.0.0.0:9420
+Restart=on-failure
+RestartSec=3
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

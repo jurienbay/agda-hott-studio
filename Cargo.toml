@@ -5,6 +5,15 @@ edition = "2024"
 authors = ["Edward O'Callaghan <nobody@jurienbay.xyz>"]
 description = "Terminal and native GUI interactive theorem-proving environment for Cubical Agda and HoTT"
 license = "AGPL"
+default-run = "agda-hott-studio"
+
+[[bin]]
+name = "agda-hott-studio"
+path = "src/main.rs"
+
+[[bin]]
+name = "agda-hott-relay"
+path = "src/bin/relay.rs"
 
 [dependencies]
 anyhow = "1.0"
@@ -16,19 +25,27 @@ futures = "0.3"
 nucleo-matcher = "0.3"
 ratatui = "0.30"
 ropey = "1.6"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.55", features = ["full"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 toml = "1.2"
 yrs = "0.28"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
 
 [package.metadata.generate-rpm]
 assets = [
     { source = "target/release/agda-hott-studio", dest = "/usr/bin/agda-hott-studio", mode = "755" },
+    { source = "target/release/agda-hott-relay", dest = "/usr/bin/agda-hott-relay", mode = "755" },
+    { source = "assets/agda-hott-relay.service", dest = "/usr/lib/systemd/system/agda-hott-relay.service", mode = "644" },
     { source = "man/agda-hott-studio.1", dest = "/usr/share/man/man1/agda-hott-studio.1", mode = "644" },
     { source = "man/agda-hott-tutorial.7", dest = "/usr/share/man/man7/agda-hott-tutorial.7", mode = "644" },
+    { source = "examples/U1Photon.agda", dest = "/usr/share/agda-hott-studio/examples/U1Photon.agda", mode = "644" },
     { source = "assets/agda-hott-studio.desktop", dest = "/usr/share/applications/agda-hott-studio.desktop", mode = "644" },
     { source = "assets/agda-hott-studio.svg", dest = "/usr/share/icons/hicolor/scalable/apps/agda-hott-studio.svg", mode = "644" },
     { source = "assets/agda-mime.xml", dest = "/usr/share/mime/packages/agda-hott-studio.xml", mode = "644" },
@@ -47,10 +64,14 @@ maintainer = "Nobody nobody@example.com"
 depends = "$auto"
 section = "science"
 priority = "optional"
+systemd-units = { unit-name = "agda-hott-relay", enable = false }
 assets = [
     [ "target/release/agda-hott-studio", "/usr/bin/agda-hott-studio", "755" ],
+    [ "target/release/agda-hott-relay", "/usr/bin/agda-hott-relay", "755" ],
+    [ "assets/agda-hott-relay.service", "/lib/systemd/system/agda-hott-relay.service", "644" ],
     [ "man/agda-hott-studio.1", "/usr/share/man/man1/agda-hott-studio.1", "644" ],
     [ "man/agda-hott-tutorial.7", "/usr/share/man/man7/agda-hott-tutorial.7", "644" ],
+    [ "examples/U1Photon.agda", "/usr/share/agda-hott-studio/examples/U1Photon.agda", "644" ],
     [ "assets/agda-hott-studio.desktop", "/usr/share/applications/agda-hott-studio.desktop", "644" ],
     [ "assets/agda-hott-studio.svg", "/usr/share/icons/hicolor/scalable/apps/agda-hott-studio.svg", "644" ],
     [ "assets/agda-mime.xml", "/usr/share/mime/packages/agda-hott-studio.xml", "644" ],

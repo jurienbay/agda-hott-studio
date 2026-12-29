@@ -82,6 +82,9 @@ pub fn run_gui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
             CollabMode::None => None,
             CollabMode::Host(addr) => Some(CollabSession::host(&addr, &initial_text).await?),
             CollabMode::Join(url) => Some(CollabSession::join(&url, &initial_text).await?),
+            CollabMode::Room { relay_url, room } => {
+                Some(CollabSession::join_room(&relay_url, &room, &initial_text).await?)
+            }
         };
         if let Some(ref session) = app.collab {
             app.status_msg = format!("🌐 {} | {}", session.endpoint_label, app.status_msg);
