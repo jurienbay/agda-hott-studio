@@ -344,7 +344,7 @@ impl CollabSession {
         })
     }
 
-    /// Computes a minimal UTF-16 slice diff using standard slice iterators and broadcasts one CRDT update.
+    /// Computes a minimal diff on valid UTF-8 `char` boundaries and broadcasts one CRDT update.
     pub fn broadcast_local_text(&self, new_text: &str) {
         let update_bytes = {
             let d = self.doc.lock().expect("doc lock poisoned");
@@ -354,44 +354,34 @@ impl CollabSession {
                 return;
             }
 
-            // Compute minimal diff in UTF-16 code units (what `yrs::Text` indices use)
-            let old_u16: Vec<u16> = current.encode_utf16().collect();
-            let new_u16: Vec<u16> = new_text.encode_utf16().collect();
-
-            let mut prefix = old_u16
-                .iter()
-                .zip(&new_u16)
+            // Common prefix in UTF-8 bytes (aligned to `char` boundaries)
+            let prefix_bytes: usize = current
+                .chars()
+                .zip(new_text.chars())
                 .take_while(|(a, b)| a == b)
-                .count();
+                .map(|(c, _)| c.len_utf8())
+                .sum();
 
-            let mut suffix = old_u16[prefix..]
-                .iter()
+            // Common suffix in UTF-8 bytes after `prefix_bytes` (aligned to `char` boundaries)
+            let suffix_bytes: usize = current[prefix_bytes..]
+                .chars()
                 .rev()
-                .zip(new_u16[prefix..].iter().rev())
+                .zip(new_text[prefix_bytes..].chars().rev())
                 .take_while(|(a, b)| a == b)
-                .count();
+                .map(|(c, _)| c.len_utf8())
+                .sum();
 
-            // Keep UTF-16 surrogate pairs intact
-            if prefix > 0 && (0xD800..=0xDBFF).contains(&old_u16[prefix - 1]) {
-                prefix -= 1;
-            }
-            if suffix > 0
-                && (0xDC00..=0xDFFF).contains(&old_u16[old_u16.len() - suffix])
-            {
-                suffix -= 1;
-            }
-
-            let old_mid_end = old_u16.len() - suffix;
-            let new_mid_end = new_u16.len() - suffix;
-            let del_len = (old_mid_end - prefix) as u32;
-            let inserted = String::from_utf16_lossy(&new_u16[prefix..new_mid_end]);
+            let old_mid_end = current.len() - suffix_bytes;
+            let new_mid_end = new_text.len() - suffix_bytes;
+            let del_len = (old_mid_end - prefix_bytes) as u32;
+            let inserted = &new_text[prefix_bytes..new_mid_end];
 
             let mut txn = d.transact_mut();
             if del_len > 0 {
-                text_ref.remove_range(&mut txn, prefix as u32, del_len);
+                text_ref.remove_range(&mut txn, prefix_bytes as u32, del_len);
             }
             if !inserted.is_empty() {
-                text_ref.insert(&mut txn, prefix as u32, &inserted);
+                text_ref.insert(&mut txn, prefix_bytes as u32, inserted);
             }
             txn.encode_update_v1()
         };
