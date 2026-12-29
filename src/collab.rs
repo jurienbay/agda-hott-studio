@@ -186,14 +186,22 @@ impl CollabSession {
         })
     }
 
-    /// Seeds initial file text on the UI thread only if no peer synced within 150ms.
+    /// Deterministically seeds initial text only if no peer synced within 200ms
+    /// and this peer holds the lowest `peer_id` among connected peers.
     pub fn maybe_seed_initial(&mut self) {
         if self.seed_pending.is_none()
-            || self.joined_at.elapsed() < std::time::Duration::from_millis(150)
+            || self.joined_at.elapsed() < std::time::Duration::from_millis(200)
         {
             return;
         }
         let seed = self.seed_pending.take().unwrap();
+        let i_am_leader = self
+            .peers
+            .keys()
+            .all(|&other_id| self.peer_id <= other_id);
+        if !i_am_leader {
+            return;
+        }
         let text_ref = self.doc.get_or_insert_text("agda_buffer");
         if text_ref.get_string(&self.doc.transact()).is_empty() {
             let update = {

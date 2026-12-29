@@ -127,6 +127,7 @@ pub fn run_gui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
                 editor_text: String::new(),
                 synced_buf_id: usize::MAX,
                 pending_cursor: None,
+                last_remote_edit: None,
             }))
         }),
     )
@@ -142,6 +143,7 @@ struct AgdaGuiApp {
     editor_text: String,
     synced_buf_id: usize,
     pending_cursor: Option<usize>,
+    last_remote_edit: Option<std::time::Instant>,
 }
 
 impl AgdaGuiApp {
@@ -302,6 +304,7 @@ impl AgdaGuiApp {
             match effect {
                 AppEffect::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
                 AppEffect::Load => {
+                    self.last_remote_edit = None;
                     let _ = self.rt.block_on(self.agda.load());
                 }
                 AppEffect::Abort => {
@@ -341,27 +344,15 @@ impl eframe::App for AgdaGuiApp {
         let ctx = ui.ctx().clone();
         self.drain_agda_events();
 
-        if self.app.poll_collab() {
-            self.sync_from_rope();
-            let _ = self.app.buffers.active_mut().save();
-            let _ = self.rt.block_on(self.agda.load());
-        }
-
         if self.synced_buf_id != self.app.buffers.active_id() {
             self.sync_from_rope();
         }
 
-        // 1. Intercept `\` Unicode sequences prior to TextEdit processing
+        // 1. Intercept `\` Unicode sequences and global shortcuts before TextEdit
         self.intercept_unicode_events(&ctx);
 
         // 2. Consume configured TOML keybindings when no text-input modal is active
         if !self.app.unicode.is_active()
-            && self.app.outline.is_some()
-            && self.app.switcher.is_some()
-            && self.app.prompt.is_some()
-            && self.app.search_about.is_some()
-        {
-        } else if !self.app.unicode.is_active()
             && !self.modal_open()
             && let Some(action) = ctx.input_mut(|i| self.app.keys.consume_egui(i))
         {
@@ -517,7 +508,7 @@ impl eframe::App for AgdaGuiApp {
                     });
             });
 
-        // Central Syntax-Highlighted Code Editor Pane
+        // Central Syntax-Highlighted Code Editor Pane (consumes local edits FIRST)
         egui::CentralPanel::default().show(ui, |ui| {
             let base_job = syntax::build_highlighted_job(
                 &self.editor_text,
@@ -611,6 +602,22 @@ impl eframe::App for AgdaGuiApp {
                 PromptKind::InferType => {
                     let _ = self.rt.block_on(self.agda.infer_type(&expr, active_goal));
                 }
+            }
+        }
+
+        // 2. Drain inbound CRDT updates AFTER local frame edits are committed to `yrs::Doc`
+        if self.app.poll_collab() {
+            self.sync_from_rope();
+            self.last_remote_edit = Some(std::time::Instant::now());
+            ctx.request_repaint();
+        }
+
+        // 3. Debounced Agda reload 600ms after peer pauses typing
+        if let Some(t) = self.last_remote_edit {
+            if t.elapsed() >= std::time::Duration::from_millis(600) {
+                self.last_remote_edit = None;
+                let _ = self.app.buffers.active_mut().save();
+                let _ = self.rt.block_on(self.agda.load());
             }
         }
 
