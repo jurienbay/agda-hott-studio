@@ -33,6 +33,20 @@ pub fn render_gui_sketchpad(
         ui.checkbox(&mut pad.diagram_mode, "Keep Diagram");
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let pop_label = if pad.popped_out {
+                "↙ Dock"
+            } else {
+                "↗ Pop Out"
+            };
+            let pop_hint = if pad.popped_out {
+                "Dock Pen Scratchpad back into the main editor window"
+            } else {
+                "Pop out into an independent OS window for a second monitor or pen display"
+            };
+            if ui.button(pop_label).on_hover_text(pop_hint).clicked() {
+                pad.popped_out = !pad.popped_out;
+            }
+
             if ui.button("Clear").clicked() {
                 pad.clear();
                 if let Some(session) = collab {
@@ -173,7 +187,12 @@ pub fn render_gui_sketchpad(
     });
 
     // Wide Ruled Paper Canvas for Continuous Writing
-    let desired_size = Vec2::new(ui.available_width(), 170.0);
+    let canvas_height = if pad.popped_out {
+        (ui.available_height() - 8.0).max(240.0)
+    } else {
+        170.0
+    };
+    let desired_size = Vec2::new(ui.available_width(), canvas_height);
     let (response, painter) = ui.allocate_painter(desired_size, Sense::drag());
     let rect = response.rect;
 

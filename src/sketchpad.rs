@@ -63,6 +63,7 @@ pub enum StrokeFinishOutcome {
 
 pub struct PenSketchpad {
     pub open: bool,
+    pub popped_out: bool,
     pub continuous_mode: bool,
     pub diagram_mode: bool,
     pub auto_commit_ms: Option<u64>,
@@ -95,6 +96,7 @@ impl PenSketchpad {
 
         Self {
             open: false,
+            popped_out: false,
             continuous_mode: true,
             diagram_mode: false,
             auto_commit_ms: None,

@@ -523,7 +523,7 @@ impl eframe::App for AgdaGuiApp {
                 font_size,
             );
 
-            if self.app.sketchpad.open {
+            if self.app.sketchpad.open && !self.app.sketchpad.popped_out {
                 let inserted = sketchpad::render_gui_sketchpad(
                     ui,
                     &mut self.app.sketchpad,
@@ -586,6 +586,35 @@ impl eframe::App for AgdaGuiApp {
 
         // Delegate all GUI modals & popups to `gui::modals`
         let outcome = modals::render_modals(&ctx, &mut self.app, &self.gpu_info);
+        if self.app.sketchpad.open && self.app.sketchpad.popped_out {
+            let mut popout_inserted = None;
+            let mut close_requested = false;
+            let pad = &mut self.app.sketchpad;
+            let collab_ref = self.app.collab.as_ref();
+
+            ctx.show_viewport_immediate(
+                egui::ViewportId::from_hash_of("pen_scratchpad_viewport"),
+                egui::ViewportBuilder::default()
+                    .with_title("✍ Pen Scratchpad — Agda HoTT Studio")
+                    .with_inner_size([920.0, 520.0])
+                    .with_min_inner_size([480.0, 320.0]),
+                |ui, _class| {
+                    if ui.ctx().input(|i| i.viewport().close_requested()) {
+                        close_requested = true;
+                    }
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        popout_inserted = sketchpad::render_gui_sketchpad(ui, pad, collab_ref);
+                    });
+                },
+            );
+
+            if close_requested {
+                self.app.sketchpad.popped_out = false;
+            }
+            if let Some(text) = popout_inserted {
+                self.insert_unicode_resolved(&text);
+            }
+        }
         if let Some(sym) = outcome.insert_unicode {
             self.insert_unicode_resolved(&sym);
         }
