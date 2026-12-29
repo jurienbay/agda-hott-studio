@@ -131,6 +131,23 @@ fn split_spec(spec: &str) -> (bool, bool, bool, &str) {
 
 pub fn matches_key_spec(key: &KeyEvent, spec: &str) -> bool {
     let (ctrl, alt, shift, key_part) = split_spec(spec);
+
+    // Handle macOS Option+letter composed characters when Option-as-Meta is disabled
+    if alt && !ctrl && !shift && key.modifiers == KeyModifiers::NONE {
+        let mac_opt_char = match key_part.to_ascii_lowercase().as_str() {
+            "s" => Some('ß'),
+            "d" => Some('∂'),
+            "v" => Some('√'),
+            "?" => Some('¿'),
+            _ => None,
+        };
+        if let Some(composed) = mac_opt_char {
+            if key.code == KeyCode::Char(composed) {
+                return true;
+            }
+        }
+    }
+
     let mut req_mods = KeyModifiers::NONE;
     if ctrl {
         req_mods |= KeyModifiers::CONTROL;
