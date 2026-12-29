@@ -9,6 +9,7 @@ mod gui;
 mod highlight;
 mod history;
 mod input;
+mod narrator;
 mod outline;
 mod picker;
 mod search;

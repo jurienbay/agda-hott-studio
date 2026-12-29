@@ -50,6 +50,7 @@ define_keybindings! {
     GotoDefinition   => goto_definition  : "F12",
     WhyInScope       => why_in_scope     : "Alt+?",
     SearchAbout      => search_about     : "Alt+s",
+    NarrateGoal      => narrate_goal     : "Alt+r",
     InsertHole       => insert_hole      : "Ctrl+b",
     DeleteLine       => delete_line      : "Ctrl+k",
     ToggleComment    => toggle_comment   : "Ctrl+/",

@@ -513,7 +513,20 @@ impl eframe::App for AgdaGuiApp {
             .resizable(true)
             .show(ui, |ui| {
                 let half_h = ui.available_height() * 0.6;
-                ui.heading("Goal & Cubical Boundaries");
+                ui.horizontal(|ui| {
+                    ui.heading("Goal & Cubical Boundaries");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.toggle_value(&mut self.app.narrator.auto_narrate, "Auto")
+                            .on_hover_text("Automatically narrate goals and errors on inspection");
+                        if ui
+                            .small_button(format!("🔊 Read ({})", self.app.keys.narrate_goal))
+                            .on_hover_text("Read current goal & Cubical boundaries aloud")
+                            .clicked()
+                        {
+                            self.app.narrate_current();
+                        }
+                    });
+                });
                 if let Some(ref sq) = self.app.active_square {
                     let goal_id = self.app.buffers.active().goals.active_goal_id;
                     draw_cubical_square_gui(ui, sq, goal_id);

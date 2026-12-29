@@ -2,6 +2,7 @@ use crate::agda::AgdaEvent;
 use crate::buffer::{BufferManager, BufferState};
 use crate::collab::{CollabMsg, CollabSession, RemotePeer};
 use crate::config::{EditorAction, KeyBindings};
+use crate::narrator::{verbalize_error, verbalize_goal, MathNarrator};
 use crate::outline::{build_outline_picker, OutlinePicker};
 use crate::search::SearchAboutState;
 use crate::sketchpad::PenSketchpad;
@@ -83,6 +84,7 @@ pub struct App {
     pub show_collab: bool,
     pub following_peer: Option<u64>,
     pub search_about: Option<SearchAboutState>,
+    pub narrator: MathNarrator,
     pub all_goals_summary: String,
     pub goal_display: String,
     pub goal_display_gui: String,
@@ -117,6 +119,7 @@ impl App {
             show_collab: false,
             following_peer: None,
             search_about: None,
+            narrator: MathNarrator::new(),
             all_goals_summary: String::new(),
             goal_display: "Press Load (default Ctrl+L) to typecheck & load goals.".into(),
             goal_display_gui: "Press Load (default Ctrl+L) to typecheck & load goals.".into(),
@@ -129,6 +132,21 @@ impl App {
             active_square: None,
             collab: None,
         })
+    }
+
+    pub fn narrate_current(&mut self) {
+        let text = if !self.narrator.last_spoken.is_empty() {
+            self.narrator.last_spoken.clone()
+        } else if self.scratch_display.starts_with("Error:") {
+            verbalize_error(&self.scratch_display)
+        } else {
+            self.goal_display_gui.clone()
+        };
+        if self.narrator.speak(&text) {
+            self.status_msg = format!("🔊 {}", text);
+        } else {
+            self.status_msg = format!("🗣 {}", text);
+        }
     }
 
     pub fn has_unsaved_buffers(&self) -> bool {
@@ -429,6 +447,17 @@ impl App {
                 };
                 self.active_square = crate::cubical::CubicalSquare::from_boundaries(&boundaries);
 
+                let spoken = verbalize_goal(
+                    goal_id,
+                    &goal_type,
+                    self.active_square.as_ref(),
+                    &context,
+                );
+                self.narrator.last_spoken = spoken.clone();
+                if self.narrator.auto_narrate {
+                    self.narrator.speak(&spoken);
+                }
+
                 let mut ctx_lines = String::new();
                 for c in context {
                     ctx_lines.push_str(&format!("{}\n", c));
@@ -506,6 +535,11 @@ impl App {
                 }
             }
             AgdaEvent::Error(err) => {
+                let spoken = verbalize_error(&err);
+                self.narrator.last_spoken = spoken.clone();
+                if self.narrator.auto_narrate {
+                    self.narrator.speak(&spoken);
+                }
                 self.scratch_display = format!("Error:\n{}", err);
             }
             AgdaEvent::Status(st) => {
@@ -551,12 +585,14 @@ impl App {
                         self.keys.quit, self.keys.save
                     );
                 } else {
+                    self.narrator.stop();
                     return Ok(Some(AppEffect::Quit));
                 }
             }
             EditorAction::Help => self.show_help = !self.show_help,
             EditorAction::About => self.show_about = !self.show_about,
             EditorAction::ToggleSketchpad => self.sketchpad.open = !self.sketchpad.open,
+            EditorAction::NarrateGoal => self.narrate_current(),
             EditorAction::Save => {
                 self.buffers.active_mut().save()?;
                 self.status_msg = "Saved file ✓".into();
