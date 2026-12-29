@@ -1,6 +1,6 @@
 use crate::collab::CollabSession;
-use crate::sketchpad::{InkPoint, PenSketchpad};
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use crate::sketchpad::{InkPoint, PenSketchpad, StrokeFinishOutcome};
+use eframe::egui::{self, Align2, Color32, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Vec2};
 
 pub fn render_gui_sketchpad(
     ui: &mut egui::Ui,
@@ -39,7 +39,21 @@ pub fn render_gui_sketchpad(
                     session.broadcast_clear_pad();
                 }
             }
-            if ui.button("Undo").clicked() {
+            if ui
+                .add_enabled(!pad.redo_stack.is_empty(), egui::Button::new("↷ Redo"))
+                .on_hover_text("Restore undone or erased stroke")
+                .clicked()
+            {
+                pad.redo_stroke();
+            }
+            if ui
+                .add_enabled(
+                    !pad.strokes.is_empty() || !pad.active_stroke.is_empty(),
+                    egui::Button::new("↶ Undo"),
+                )
+                .on_hover_text("Undo last stroke")
+                .clicked()
+            {
                 pad.undo_stroke();
             }
             if !pad.tokens.is_empty() {
@@ -60,7 +74,7 @@ pub fn render_gui_sketchpad(
     ui.horizontal_wrapped(|ui| {
         ui.label("Expression:");
         if pad.tokens.is_empty() {
-            ui.weak("Write symbols left-to-right on the grid below (e.g. ∀ x → p ≡ q)...");
+            ui.weak("Write symbols left-to-right; scribble zig-zag or right-drag to erase...");
         } else {
             let mut clicked_tok = None;
             for (idx, tok) in pad.tokens.iter().enumerate() {
@@ -138,6 +152,10 @@ pub fn render_gui_sketchpad(
                 }
             });
         }
+    } else if let Some(ref fb) = pad.train_feedback {
+        ui.horizontal(|ui| {
+            ui.colored_label(Color32::from_rgb(249, 226, 175), fb);
+        });
     }
 
     // Read stylus force from touch/tablet events
@@ -208,7 +226,24 @@ pub fn render_gui_sketchpad(
         );
     }
 
-    if response.dragged() {
+    // Secondary-button / stylus barrel-eraser drag erases strokes directly under pointer
+    if response.dragged_by(PointerButton::Secondary) {
+        if let Some(pos) = response.interact_pointer_pos() {
+            if rect.contains(pos) {
+                let nx = (pos.x - rect.left()) / rect.width().max(1.0);
+                let ny = (pos.y - rect.top()) / rect.height().max(1.0);
+                let erased = pad.erase_at(nx, ny, 0.035);
+                if erased > 0 {
+                    pad.train_feedback = Some(format!("Erased {} stroke(s) ⌫", erased));
+                }
+                painter.circle_stroke(
+                    pos,
+                    12.0,
+                    Stroke::new(1.5, Color32::from_rgb(243, 139, 168)),
+                );
+            }
+        }
+    } else if response.dragged_by(PointerButton::Primary) {
         if let Some(pos) = response.interact_pointer_pos() {
             if rect.contains(pos) {
                 let nx = (pos.x - rect.left()) / rect.width().max(1.0);
@@ -220,10 +255,13 @@ pub fn render_gui_sketchpad(
             }
         }
     } else if response.drag_stopped() {
-        if let Some(tuples) = pad.finish_stroke() {
-            if let Some(session) = collab {
-                session.broadcast_commit_stroke(tuples);
+        match pad.finish_stroke() {
+            StrokeFinishOutcome::Committed(tuples) => {
+                if let Some(session) = collab {
+                    session.broadcast_commit_stroke(tuples);
+                }
             }
+            StrokeFinishOutcome::Erased(_) | StrokeFinishOutcome::Ignored => {}
         }
     }
 

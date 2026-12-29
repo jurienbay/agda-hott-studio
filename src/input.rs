@@ -1,6 +1,7 @@
 use crate::agda::AgdaClient;
 use crate::app::{App, AppEffect, PromptKind};
 use crate::config::EditorAction;
+use crate::sketchpad::StrokeFinishOutcome;
 use crate::switcher::resolve_switcher_target;
 use anyhow::Result;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
@@ -41,6 +42,7 @@ pub async fn handle_mouse_event(
 ) -> Result<()> {
     if app.show_help
         || app.show_about
+        || app.show_collab
         || app.search_about.is_some()
         || app.outline.is_some()
         || app.switcher.is_some()
@@ -82,6 +84,9 @@ pub async fn handle_mouse_event(
                     }
                 } else if mouse.column >= insert_end {
                     app.sketchpad.clear();
+                    if let Some(ref session) = app.collab {
+                        session.broadcast_clear_pad();
+                    }
                 }
             }
             return Ok(());
@@ -95,9 +100,28 @@ pub async fn handle_mouse_event(
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left) => {
                 app.sketchpad.push_point(nx, ny, 0.75);
+                if let Some(ref session) = app.collab {
+                    session.broadcast_live_ink(app.sketchpad.current_stroke_tuples());
+                }
+            }
+            MouseEventKind::Down(MouseButton::Right) | MouseEventKind::Drag(MouseButton::Right) => {
+                let erased = app.sketchpad.erase_at(nx, ny, 0.05);
+                if erased > 0 {
+                    app.status_msg = format!("Erased {} stroke(s) ⌫", erased);
+                }
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                app.sketchpad.finish_stroke();
+                match app.sketchpad.finish_stroke() {
+                    StrokeFinishOutcome::Committed(tuples) => {
+                        if let Some(ref session) = app.collab {
+                            session.broadcast_commit_stroke(tuples);
+                        }
+                    }
+                    StrokeFinishOutcome::Erased(count) => {
+                        app.status_msg = format!("Erased {} stroke(s) ⌫", count);
+                    }
+                    StrokeFinishOutcome::Ignored => {}
+                }
             }
             _ => {}
         }
@@ -458,16 +482,25 @@ pub async fn handle_key_event(
         return Ok(false);
     }
 
-    // 4b. Commit continuous Pen Scratchpad expression with Enter when tokens exist
-    if app.sketchpad.open
-        && !app.sketchpad.tokens.is_empty()
-        && key.modifiers == KeyModifiers::NONE
-        && key.code == KeyCode::Enter
-    {
-        if let Some(expr) = app.sketchpad.commit_all_tokens() {
-            app.buffers.active_mut().insert_text(&expr);
-            sync_goal_under_cursor(app, agda).await?;
+    // 4b. Pen Scratchpad stroke undo/redo & expression commit when open
+    if app.sketchpad.open {
+        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('z') {
+            app.sketchpad.undo_stroke();
             return Ok(false);
+        }
+        if key.modifiers == KeyModifiers::CONTROL && key.code == KeyCode::Char('y') {
+            app.sketchpad.redo_stroke();
+            return Ok(false);
+        }
+        if !app.sketchpad.tokens.is_empty()
+            && key.modifiers == KeyModifiers::NONE
+            && key.code == KeyCode::Enter
+        {
+            if let Some(expr) = app.sketchpad.commit_all_tokens() {
+                app.buffers.active_mut().insert_text(&expr);
+                sync_goal_under_cursor(app, agda).await?;
+                return Ok(false);
+            }
         }
     }
 

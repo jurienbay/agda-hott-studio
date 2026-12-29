@@ -55,12 +55,19 @@ pub struct RecognizedToken {
     pub alternates: Vec<(String, String, f32)>,
 }
 
+pub enum StrokeFinishOutcome {
+    Committed(Vec<(f32, f32, f32)>),
+    Erased(usize),
+    Ignored,
+}
+
 pub struct PenSketchpad {
     pub open: bool,
     pub continuous_mode: bool,
     pub diagram_mode: bool,
     pub auto_commit_ms: Option<u64>,
     pub strokes: Vec<Vec<InkPoint>>,
+    pub redo_stack: Vec<Vec<InkPoint>>,
     pub active_stroke: Vec<InkPoint>,
     pub remote_strokes: Vec<([u8; 3], Vec<InkPoint>)>,
     pub last_pressure: f32,
@@ -92,6 +99,7 @@ impl PenSketchpad {
             diagram_mode: false,
             auto_commit_ms: None,
             strokes: Vec::new(),
+            redo_stack: Vec::new(),
             active_stroke: Vec::new(),
             remote_strokes: Vec::new(),
             last_pressure: 0.65,
@@ -121,17 +129,76 @@ impl PenSketchpad {
         }
     }
 
-    pub fn finish_stroke(&mut self) -> Option<Vec<(f32, f32, f32)>> {
+    pub fn finish_stroke(&mut self) -> StrokeFinishOutcome {
         if self.active_stroke.is_empty() {
-            return None;
+            return StrokeFinishOutcome::Ignored;
         }
         let finished = std::mem::take(&mut self.active_stroke);
+
+        // Check for a zig-zag scribble-erase gesture over existing strokes
+        if !self.strokes.is_empty() && is_scribble_erase(&finished) {
+            let erased = self.erase_strokes_intersecting(&finished);
+            if erased > 0 {
+                self.train_feedback = Some(format!("Erased {} stroke(s) ⌫", erased));
+                self.last_stroke_time = None;
+                self.recompute_tokens();
+                return StrokeFinishOutcome::Erased(erased);
+            }
+        }
+
         let tuples: Vec<(f32, f32, f32)> =
             finished.iter().map(|p| (p.x, p.y, p.pressure)).collect();
         self.strokes.push(finished);
+        self.redo_stack.clear();
         self.last_stroke_time = Some(Instant::now());
         self.recompute_tokens();
-        Some(tuples)
+        StrokeFinishOutcome::Committed(tuples)
+    }
+
+    /// Erases any committed stroke within normalized radius `radius` of `(nx, ny)` (for barrel eraser).
+    pub fn erase_at(&mut self, nx: f32, ny: f32, radius: f32) -> usize {
+        let mut removed = Vec::new();
+        let mut i = 0;
+        while i < self.strokes.len() {
+            let hit = self.strokes[i]
+                .iter()
+                .any(|p| (p.x - nx).hypot(p.y - ny) <= radius);
+            if hit {
+                removed.push(self.strokes.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        let count = removed.len();
+        if count > 0 {
+            self.redo_stack.extend(removed);
+            self.recompute_tokens();
+        }
+        count
+    }
+
+    fn erase_strokes_intersecting(&mut self, scribble: &[InkPoint]) -> usize {
+        let Some((s_min_x, s_min_y, s_max_x, s_max_y)) = stroke_bounds(scribble) else {
+            return 0;
+        };
+        let pad = 0.015;
+        let (x0, y0, x1, y1) = (s_min_x - pad, s_min_y - pad, s_max_x + pad, s_max_y + pad);
+
+        let mut removed = Vec::new();
+        let mut i = 0;
+        while i < self.strokes.len() {
+            let overlaps = self.strokes[i]
+                .iter()
+                .any(|p| p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1);
+            if overlaps {
+                removed.push(self.strokes.remove(i));
+            } else {
+                i += 1;
+            }
+        }
+        let count = removed.len();
+        self.redo_stack.extend(removed);
+        count
     }
 
     pub fn add_remote_stroke(&mut self, color: [u8; 3], points: &[(f32, f32, f32)]) {
@@ -166,6 +233,7 @@ impl PenSketchpad {
 
     pub fn clear(&mut self) {
         self.strokes.clear();
+        self.redo_stack.clear();
         self.active_stroke.clear();
         self.remote_strokes.clear();
         self.tokens.clear();
@@ -173,13 +241,27 @@ impl PenSketchpad {
         self.last_stroke_time = None;
     }
 
-    pub fn undo_stroke(&mut self) {
+    pub fn undo_stroke(&mut self) -> bool {
         if !self.active_stroke.is_empty() {
             self.active_stroke.clear();
-        } else {
-            self.strokes.pop();
+            self.recompute_tokens();
+            return true;
         }
-        self.recompute_tokens();
+        if let Some(last) = self.strokes.pop() {
+            self.redo_stack.push(last);
+            self.recompute_tokens();
+            return true;
+        }
+        false
+    }
+
+    pub fn redo_stroke(&mut self) -> bool {
+        if let Some(stroke) = self.redo_stack.pop() {
+            self.strokes.push(stroke);
+            self.recompute_tokens();
+            return true;
+        }
+        false
     }
 
     /// Joins all recognized tokens into a single string (inserting spaces between distinct glyphs) and clears unless `diagram_mode`.
@@ -353,6 +435,66 @@ impl PenSketchpad {
         best_by_sym.truncate(4);
         best_by_sym
     }
+}
+
+fn stroke_bounds(stroke: &[InkPoint]) -> Option<(f32, f32, f32, f32)> {
+    let &first = stroke.first()?;
+    Some(stroke.iter().fold(
+        (first.x, first.y, first.x, first.y),
+        |(min_x, min_y, max_x, max_y), p| {
+            (
+                min_x.min(p.x),
+                min_y.min(p.y),
+                max_x.max(p.x),
+                max_y.max(p.y),
+            )
+        },
+    ))
+}
+
+/// Detects a back-and-forth scribble gesture (3+ direction reversals with dense ink).
+fn is_scribble_erase(stroke: &[InkPoint]) -> bool {
+    if stroke.len() < 10 {
+        return false;
+    }
+    let Some((min_x, min_y, max_x, max_y)) = stroke_bounds(stroke) else {
+        return false;
+    };
+    let w = max_x - min_x;
+    let h = max_y - min_y;
+    let diag = w.hypot(h);
+    if diag < 0.04 {
+        return false;
+    }
+
+    let path_len: f32 = stroke
+        .windows(2)
+        .map(|w| (w[0].x - w[1].x).hypot(w[0].y - w[1].y))
+        .sum();
+    if path_len < diag * 2.6 {
+        return false;
+    }
+
+    let count_reversals = |extract: fn(&InkPoint) -> f32| -> usize {
+        let mut last_dir = 0i8;
+        let mut reversals = 0usize;
+        for win in stroke.windows(2) {
+            let delta = extract(&win[1]) - extract(&win[0]);
+            if delta.abs() < 0.008 {
+                continue;
+            }
+            let dir = if delta > 0.0 { 1 } else { -1 };
+            if last_dir != 0 && dir != last_dir {
+                reversals += 1;
+            }
+            last_dir = dir;
+        }
+        reversals
+    };
+
+    let x_rev = count_reversals(|p| p.x);
+    let y_rev = count_reversals(|p| p.y);
+    x_rev >= 3 || y_rev >= 3
 }
 
 /// Groups strokes into left-to-right symbol clusters when their X-intervals overlap or nearly touch.
