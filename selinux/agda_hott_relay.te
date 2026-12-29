@@ -1,0 +1,18 @@
+policy_module(agda_hott_relay, 1.0.0)
+
+require {
+    type unreserved_port_t;
+    type node_t;
+    class tcp_socket name_bind;
+    class node tcp_node_bind;
+}
+
+type agda_hott_relay_t;
+type agda_hott_relay_exec_t;
+init_daemon_domain(agda_hott_relay_t, agda_hott_relay_exec_t)
+
+# Allow Tokio async runtime networking & binding unprivileged TCP port 9420
+corenet_tcp_bind_generic_node(agda_hott_relay_t)
+allow agda_hott_relay_t unreserved_port_t:tcp_socket name_bind;
+sysnet_dns_name_resolve(agda_hott_relay_t)
+miscfiles_read_localization(agda_hott_relay_t)

@@ -39,10 +39,22 @@ codegen-units = 1
 strip = true
 
 [package.metadata.generate-rpm]
+post_install_script = """
+if command -v semodule >/dev/null 2>&1; then
+    semodule -i /usr/share/selinux/packages/agda_hott_relay.pp >/dev/null 2>&1 || :
+    restorecon -v /usr/bin/agda-hott-relay >/dev/null 2>&1 || :
+fi
+"""
+post_uninstall_script = """
+if [ "$1" -eq 0 ] && command -v semodule >/dev/null 2>&1; then
+    semodule -r agda_hott_relay >/dev/null 2>&1 || :
+fi
+"""
 assets = [
     { source = "target/release/agda-hott-studio", dest = "/usr/bin/agda-hott-studio", mode = "755" },
     { source = "target/release/agda-hott-relay", dest = "/usr/bin/agda-hott-relay", mode = "755" },
     { source = "assets/agda-hott-relay.service", dest = "/usr/lib/systemd/system/agda-hott-relay.service", mode = "644" },
+    { source = "selinux/agda_hott_relay.pp", dest = "/usr/share/selinux/packages/agda_hott_relay.pp", mode = "644" },
     { source = "man/agda-hott-studio.1", dest = "/usr/share/man/man1/agda-hott-studio.1", mode = "644" },
     { source = "man/agda-hott-relay.1", dest = "/usr/share/man/man1/agda-hott-relay.1", mode = "644" },
     { source = "man/agda-hott-tutorial.7", dest = "/usr/share/man/man7/agda-hott-tutorial.7", mode = "644" },

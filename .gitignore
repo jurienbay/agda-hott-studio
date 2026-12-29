@@ -3,3 +3,5 @@ agda-hott-studio.toml
 /target
 docs/examples.md
 docs/examples/
+selinux/*.pp
+selinux/tmp/

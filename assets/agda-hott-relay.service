@@ -9,11 +9,33 @@ ExecStart=/usr/bin/agda-hott-relay 0.0.0.0:9420
 Environment=RELAY_BIND=0.0.0.0:9420
 Restart=on-failure
 RestartSec=3
+
+# Unprivileged ephemeral user & strict filesystem isolation
 DynamicUser=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+
+# Network & syscall sandbox (allow only IPv4/IPv6 sockets & standard service syscalls)
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources @mount @obsolete @debug @cpu-emulation
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

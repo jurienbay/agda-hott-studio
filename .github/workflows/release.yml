@@ -17,6 +17,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Install SELinux policy compiler
+        run: sudo apt-get update && sudo apt-get install -y selinux-policy-dev
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
@@ -33,11 +36,10 @@ jobs:
         with:
           tool: cargo-deb
 
-      - name: Build release binary
-        run: cargo build --release
-
-      - name: Strip debug symbols
-        run: strip target/release/agda-hott-studio
+      - name: Build release binaries & SELinux policy
+        run: |
+          cargo build --release --bins
+          make -f /usr/share/selinux/devel/Makefile -C selinux
 
       - name: Generate RPM package
         run: cargo generate-rpm
