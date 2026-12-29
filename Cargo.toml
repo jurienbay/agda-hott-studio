@@ -19,7 +19,9 @@ ropey = "1.6"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 tokio = { version = "1.55", features = ["full"] }
+tokio-tungstenite = "0.30"
 toml = "1.2"
+yrs = "0.28"
 
 [package.metadata.generate-rpm]
 assets = [

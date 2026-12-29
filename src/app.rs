@@ -1,10 +1,11 @@
 use crate::agda::AgdaEvent;
 use crate::buffer::{BufferManager, BufferState};
+use crate::collab::{CollabSession, RemoteCollabEvent, RemotePeer};
 use crate::config::{EditorAction, KeyBindings};
 use crate::outline::{build_outline_picker, OutlinePicker};
 use crate::search::SearchAboutState;
-use crate::switcher::{build_file_switcher, FileSwitcher};
 use crate::sketchpad::PenSketchpad;
+use crate::switcher::{build_file_switcher, FileSwitcher};
 use crate::unicode::UnicodeInput;
 use anyhow::Result;
 use arboard::Clipboard;
@@ -87,8 +88,9 @@ pub struct App {
     pub status_msg: String,
     pub quit_armed: bool,
     pub last_helper_sig: Option<String>,
-    pub sketchpad: crate::sketchpad::PenSketchpad,
+    pub sketchpad: PenSketchpad,
     pub active_square: Option<crate::cubical::CubicalSquare>,
+    pub collab: Option<CollabSession>,
 }
 
 impl App {
@@ -121,6 +123,7 @@ impl App {
             last_helper_sig: None,
             sketchpad: PenSketchpad::new(),
             active_square: None,
+            collab: None,
         })
     }
 
@@ -172,11 +175,12 @@ impl App {
             self.status_msg = "Select text with Shift+Arrows before cutting.".into();
             return;
         };
-        if let Some(ref mut cb) = self.clipboard
-            && let Err(e) = cb.set_text(text.clone()) {
+        if let Some(ref mut cb) = self.clipboard {
+            if let Err(e) = cb.set_text(text.clone()) {
                 self.status_msg = format!("Clipboard cut error: {}", e);
                 return;
             }
+        }
         self.buffers.active_mut().delete_backward();
         self.status_msg = format!("Cut {} chars ✓", text.chars().count());
     }
@@ -267,6 +271,76 @@ impl App {
         buf.sync_preferred_col();
         self.status_msg = format!("Inserted helper `{}` above current lemma ✓", fn_name);
         true
+    }
+
+    pub fn poll_collab(&mut self) -> bool {
+        let Some(ref mut session) = self.collab else {
+            return false;
+        };
+
+        let mut text_changed = false;
+        while let Ok(ev) = session.rx.try_recv() {
+            match ev {
+                RemoteCollabEvent::TextUpdated(new_text) => {
+                    let buf = self.buffers.active_mut();
+                    if buf.rope.to_string() != new_text {
+                        buf.rope = ropey::Rope::from_str(&new_text);
+                        buf.cursor_char = buf.cursor_char.min(buf.rope.len_chars());
+                        buf.dirty = true;
+                        text_changed = true;
+                    }
+                }
+                RemoteCollabEvent::PeerJoined {
+                    peer_id,
+                    name,
+                    color,
+                } => {
+                    self.status_msg = format!("🌐 {} joined the blackboard", name);
+                    session.peers.insert(
+                        peer_id,
+                        RemotePeer {
+                            name,
+                            color,
+                            cursor_char: 0,
+                            active_goal: None,
+                            live_stroke: Vec::new(),
+                        },
+                    );
+                }
+                RemoteCollabEvent::PeerCursor {
+                    peer_id,
+                    char_offset,
+                    active_goal,
+                } => {
+                    if let Some(peer) = session.peers.get_mut(&peer_id) {
+                        peer.cursor_char = char_offset;
+                        peer.active_goal = active_goal;
+                    }
+                }
+                RemoteCollabEvent::RemoteLiveInk { peer_id, points } => {
+                    if let Some(peer) = session.peers.get_mut(&peer_id) {
+                        peer.live_stroke = points;
+                    }
+                }
+                RemoteCollabEvent::RemoteCommitStroke {
+                    peer_id,
+                    color,
+                    points,
+                } => {
+                    if let Some(peer) = session.peers.get_mut(&peer_id) {
+                        peer.live_stroke.clear();
+                    }
+                    self.sketchpad.add_remote_stroke(color, &points);
+                }
+                RemoteCollabEvent::RemoteClearPad => {
+                    self.sketchpad.clear();
+                    for peer in session.peers.values_mut() {
+                        peer.live_stroke.clear();
+                    }
+                }
+            }
+        }
+        text_changed
     }
 
     pub fn handle_agda_event(&mut self, ev: AgdaEvent) -> Option<AgdaFollowUp> {

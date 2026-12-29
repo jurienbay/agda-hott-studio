@@ -1,6 +1,7 @@
 mod agda;
 mod app;
 mod buffer;
+mod collab;
 mod config;
 mod cubical;
 mod goals;
@@ -20,6 +21,7 @@ mod unicode;
 use agda::{AgdaClient, AgdaEvent};
 use anyhow::Result;
 use app::{AgdaFollowUp, App};
+use collab::CollabSession;
 use crossterm::{
     event::{DisableMouseCapture, EnableMouseCapture, Event, EventStream},
     execute,
@@ -35,16 +37,36 @@ enum FrontendMode {
     Gui,
 }
 
-fn parse_args() -> (FrontendMode, PathBuf) {
+pub enum CollabMode {
+    None,
+    Host(String),
+    Join(String),
+}
+
+fn parse_args() -> (FrontendMode, CollabMode, PathBuf) {
     let mut mode = FrontendMode::Tui;
+    let mut collab_mode = CollabMode::None;
     let mut file_arg = None;
 
-    for arg in env::args().skip(1) {
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--gui" | "-g" => mode = FrontendMode::Gui,
             "--tui" | "-t" => mode = FrontendMode::Tui,
+            "--host" => {
+                let addr = args.next().unwrap_or_else(|| "0.0.0.0:9420".to_string());
+                collab_mode = CollabMode::Host(addr);
+            }
+            "--join" => {
+                let url = args
+                    .next()
+                    .unwrap_or_else(|| "ws://127.0.0.1:9420".to_string());
+                collab_mode = CollabMode::Join(url);
+            }
             "--help" | "-h" => {
-                println!("Usage: agda-hott-tui [--tui | --gui] [FILE.agda]");
+                println!(
+                    "Usage: agda-hott-studio [--tui | --gui] [--host ADDR | --join WS_URL] [FILE.agda]"
+                );
                 std::process::exit(0);
             }
             other => file_arg = Some(other.to_string()),
@@ -52,20 +74,30 @@ fn parse_args() -> (FrontendMode, PathBuf) {
     }
 
     let path = PathBuf::from(file_arg.unwrap_or_else(|| "Sandbox.agda".to_string()));
-    (mode, path)
+    (mode, collab_mode, path)
 }
 
 fn main() -> Result<()> {
-    let (mode, file_path) = parse_args();
+    let (mode, collab_mode, file_path) = parse_args();
     match mode {
-        FrontendMode::Gui => gui::run_gui(file_path),
-        FrontendMode::Tui => run_tui(file_path),
+        FrontendMode::Gui => gui::run_gui(file_path, collab_mode),
+        FrontendMode::Tui => run_tui(file_path, collab_mode),
     }
 }
 
 #[tokio::main]
-async fn run_tui(file_path: PathBuf) -> Result<()> {
+async fn run_tui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
     let mut app = App::new(file_path.clone())?;
+    let initial_text = app.buffers.active().rope.to_string();
+    app.collab = match collab_mode {
+        CollabMode::None => None,
+        CollabMode::Host(addr) => Some(CollabSession::host(&addr, &initial_text).await?),
+        CollabMode::Join(url) => Some(CollabSession::join(&url, &initial_text).await?),
+    };
+    if let Some(ref session) = app.collab {
+        app.status_msg = format!("🌐 {} | {}", session.endpoint_label, app.status_msg);
+    }
+
     let (tx, mut rx) = mpsc::unbounded_channel::<AgdaEvent>();
     let mut agda = AgdaClient::spawn(&file_path, tx).await?;
     agda.load().await?;
@@ -79,8 +111,23 @@ async fn run_tui(file_path: PathBuf) -> Result<()> {
     loop {
         terminal.draw(|f| ui::draw_ui(f, &mut app))?;
 
+        let mut collab_reload = false;
+        if app.poll_collab() {
+            collab_reload = true;
+        }
+        if collab_reload {
+            app.buffers.active_mut().save()?;
+            agda.load().await?;
+        }
+
         tokio::select! {
             Some(Ok(ev)) = events.next() => {
+                let before_text = if app.collab.is_some() {
+                    Some(app.buffers.active().rope.to_string())
+                } else {
+                    None
+                };
+
                 match ev {
                     Event::Key(key) => {
                         if input::handle_key_event(key, &mut app, &mut agda).await? {
@@ -93,6 +140,17 @@ async fn run_tui(file_path: PathBuf) -> Result<()> {
                     }
                     _ => {}
                 }
+
+                if let (Some(prev), Some(session)) = (before_text, app.collab.as_ref()) {
+                    let after = app.buffers.active().rope.to_string();
+                    if after != prev {
+                        session.broadcast_local_text(&after);
+                    }
+                    session.broadcast_cursor(
+                        app.buffers.active().cursor_char,
+                        app.buffers.active().goals.active_goal_id,
+                    );
+                }
             }
             Some(ev) = rx.recv() => {
                 if let Some(follow_up) = app.handle_agda_event(ev) {
@@ -102,11 +160,15 @@ async fn run_tui(file_path: PathBuf) -> Result<()> {
                         }
                         AgdaFollowUp::SaveAndReload => {
                             app.buffers.active_mut().save()?;
+                            if let Some(ref session) = app.collab {
+                                session.broadcast_local_text(&app.buffers.active().rope.to_string());
+                            }
                             agda.load().await?;
                         }
                     }
                 }
             }
+            _ = tokio::time::sleep(std::time::Duration::from_millis(30)), if app.collab.is_some() => {}
         }
     }
 

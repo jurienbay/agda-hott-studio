@@ -4,7 +4,9 @@ mod syntax;
 
 use crate::agda::{AgdaClient, AgdaEvent};
 use crate::app::{AgdaFollowUp, App, AppEffect, PromptKind};
+use crate::collab::CollabSession;
 use crate::config::EditorAction;
+use crate::CollabMode;
 use anyhow::Result;
 use eframe::egui::{self, text::CCursor, text_selection::CCursorRange};
 use std::path::PathBuf;
@@ -67,14 +69,24 @@ fn describe_wgpu_adapter(cc: &eframe::CreationContext<'_>) -> String {
     }
 }
 
-pub fn run_gui(file_path: PathBuf) -> Result<()> {
+pub fn run_gui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     let handle = rt.handle().clone();
 
     let (app, agda, rx) = handle.block_on(async {
-        let app = App::new(file_path.clone())?;
+        let mut app = App::new(file_path.clone())?;
+        let initial_text = app.buffers.active().rope.to_string();
+        app.collab = match collab_mode {
+            CollabMode::None => None,
+            CollabMode::Host(addr) => Some(CollabSession::host(&addr, &initial_text).await?),
+            CollabMode::Join(url) => Some(CollabSession::join(&url, &initial_text).await?),
+        };
+        if let Some(ref session) = app.collab {
+            app.status_msg = format!("🌐 {} | {}", session.endpoint_label, app.status_msg);
+        }
+
         let (tx, rx) = mpsc::unbounded_channel::<AgdaEvent>();
         let mut agda = AgdaClient::spawn(&file_path, tx).await?;
         agda.load().await?;
@@ -144,6 +156,9 @@ impl AgdaGuiApp {
             buf.rope = ropey::Rope::from_str(&self.editor_text);
             buf.cursor_char = buf.cursor_char.min(buf.rope.len_chars());
             buf.dirty = true;
+            if let Some(ref session) = self.app.collab {
+                session.broadcast_local_text(&self.editor_text);
+            }
         }
     }
 
@@ -153,6 +168,9 @@ impl AgdaGuiApp {
         buf.insert_text(text);
         self.editor_text = buf.rope.to_string();
         self.pending_cursor = Some(buf.cursor_char);
+        if let Some(ref session) = self.app.collab {
+            session.broadcast_local_text(&self.editor_text);
+        }
     }
 
     fn drain_agda_events(&mut self) {
@@ -165,6 +183,9 @@ impl AgdaGuiApp {
                     AgdaFollowUp::SaveAndReload => {
                         self.sync_from_rope();
                         let _ = self.app.buffers.active_mut().save();
+                        if let Some(ref session) = self.app.collab {
+                            session.broadcast_local_text(&self.editor_text);
+                        }
                         let _ = self.rt.block_on(self.agda.load());
                     }
                 }
@@ -173,6 +194,9 @@ impl AgdaGuiApp {
             if rope_now != self.editor_text {
                 self.editor_text = rope_now;
                 self.pending_cursor = Some(self.app.buffers.active().cursor_char);
+                if let Some(ref session) = self.app.collab {
+                    session.broadcast_local_text(&self.editor_text);
+                }
             }
         }
     }
@@ -262,10 +286,16 @@ impl AgdaGuiApp {
 
     fn execute_action(&mut self, ctx: &egui::Context, action: EditorAction) {
         self.push_edits_to_rope();
+        let prev_text = self.editor_text.clone();
         let Ok(effect) = self.app.perform_action(action) else {
             return;
         };
         self.sync_from_rope();
+        if self.editor_text != prev_text {
+            if let Some(ref session) = self.app.collab {
+                session.broadcast_local_text(&self.editor_text);
+            }
+        }
 
         if let Some(effect) = effect {
             match effect {
@@ -310,6 +340,12 @@ impl eframe::App for AgdaGuiApp {
         let ctx = ui.ctx().clone();
         self.drain_agda_events();
 
+        if self.app.poll_collab() {
+            self.sync_from_rope();
+            let _ = self.app.buffers.active_mut().save();
+            let _ = self.rt.block_on(self.agda.load());
+        }
+
         if self.synced_buf_id != self.app.buffers.active_id() {
             self.sync_from_rope();
         }
@@ -323,9 +359,10 @@ impl eframe::App for AgdaGuiApp {
             && self.app.switcher.is_none()
             && self.app.prompt.is_none()
             && self.app.search_about.is_none()
-            && let Some(action) = ctx.input_mut(|i| self.app.keys.consume_egui(i)) {
-                self.execute_action(&ctx, action);
-            }
+            && let Some(action) = ctx.input_mut(|i| self.app.keys.consume_egui(i))
+        {
+            self.execute_action(&ctx, action);
+        }
 
         // Top Toolbar: Buffer Tabs + Interactive Agda Proof Tactics
         egui::Panel::top("toolbar").show(ui, |ui| {
@@ -384,6 +421,17 @@ impl eframe::App for AgdaGuiApp {
                 }
                 if ui.button(format!("ℹ About ({})", self.app.keys.about)).clicked() {
                     self.execute_action(&ctx, EditorAction::About);
+                }
+
+                if let Some(ref session) = self.app.collab {
+                    ui.separator();
+                    let peer_names: Vec<&str> = std::iter::once(session.peer_name.as_str())
+                        .chain(session.peers.values().map(|p| p.name.as_str()))
+                        .collect();
+                    ui.colored_label(
+                        egui::Color32::from_rgb(166, 227, 161),
+                        format!("🌐 {} [{}]", session.endpoint_label, peer_names.join(", ")),
+                    );
                 }
             });
         });
@@ -450,7 +498,12 @@ impl eframe::App for AgdaGuiApp {
             );
 
             if self.app.sketchpad.open {
-                if let Some(text) = sketchpad::render_gui_sketchpad(ui, &mut self.app.sketchpad) {
+                let inserted = sketchpad::render_gui_sketchpad(
+                    ui,
+                    &mut self.app.sketchpad,
+                    self.app.collab.as_ref(),
+                );
+                if let Some(text) = inserted {
                     self.insert_unicode_resolved(&text);
                 }
                 ui.separator();
@@ -488,6 +541,9 @@ impl eframe::App for AgdaGuiApp {
                     let buf = self.app.buffers.active_mut();
                     if buf.cursor_char != char_idx {
                         buf.cursor_char = char_idx.min(buf.rope.len_chars());
+                        if let Some(ref session) = self.app.collab {
+                            session.broadcast_cursor(buf.cursor_char, buf.goals.active_goal_id);
+                        }
                         if let Some(goal_id) = buf.goals.update_cursor(buf.cursor_char) {
                             let _ = self.rt.block_on(self.agda.goal_type_and_context(goal_id));
                         } else if buf.goals.active_goal_id.is_none()

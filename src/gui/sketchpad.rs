@@ -1,7 +1,12 @@
+use crate::collab::CollabSession;
 use crate::sketchpad::{InkPoint, PenSketchpad};
-use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
-pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option<String> {
+pub fn render_gui_sketchpad(
+    ui: &mut egui::Ui,
+    pad: &mut PenSketchpad,
+    collab: Option<&CollabSession>,
+) -> Option<String> {
     let mut inserted_text: Option<String> = pad.poll_auto_commit();
 
     ui.horizontal_wrapped(|ui| {
@@ -30,6 +35,9 @@ pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.button("Clear").clicked() {
                 pad.clear();
+                if let Some(session) = collab {
+                    session.broadcast_clear_pad();
+                }
             }
             if ui.button("Undo").clicked() {
                 pad.undo_stroke();
@@ -173,7 +181,10 @@ pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option
     }
     let baseline_y = rect.top() + rect.height() * 0.78;
     painter.line_segment(
-        [Pos2::new(rect.left() + 8.0, baseline_y), Pos2::new(rect.right() - 8.0, baseline_y)],
+        [
+            Pos2::new(rect.left() + 8.0, baseline_y),
+            Pos2::new(rect.right() - 8.0, baseline_y),
+        ],
         baseline_stroke,
     );
 
@@ -203,12 +214,53 @@ pub fn render_gui_sketchpad(ui: &mut egui::Ui, pad: &mut PenSketchpad) -> Option
                 let nx = (pos.x - rect.left()) / rect.width().max(1.0);
                 let ny = (pos.y - rect.top()) / rect.height().max(1.0);
                 pad.push_point(nx, ny, pad.last_pressure);
+                if let Some(session) = collab {
+                    session.broadcast_live_ink(pad.current_stroke_tuples());
+                }
             }
         }
     } else if response.drag_stopped() {
-        pad.finish_stroke();
+        if let Some(tuples) = pad.finish_stroke() {
+            if let Some(session) = collab {
+                session.broadcast_commit_stroke(tuples);
+            }
+        }
     }
 
+    // Render remote peers' committed strokes, live strokes, and floating stylus name tags
+    for (rgb, stroke) in &pad.remote_strokes {
+        let col = Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
+        draw_normalized_stroke(&painter, rect, stroke, col);
+    }
+    if let Some(session) = collab {
+        for peer in session.peers.values() {
+            if !peer.live_stroke.is_empty() {
+                let col = Color32::from_rgb(peer.color[0], peer.color[1], peer.color[2]);
+                let pts: Vec<InkPoint> = peer
+                    .live_stroke
+                    .iter()
+                    .map(|&(x, y, pressure)| InkPoint { x, y, pressure })
+                    .collect();
+                draw_normalized_stroke(&painter, rect, &pts, col);
+
+                if let Some(&(nx, ny, _)) = peer.live_stroke.last() {
+                    let tip = Pos2::new(
+                        rect.left() + nx * rect.width(),
+                        rect.top() + ny * rect.height(),
+                    );
+                    painter.text(
+                        tip + Vec2::new(8.0, -8.0),
+                        Align2::LEFT_BOTTOM,
+                        &peer.name,
+                        FontId::monospace(11.0),
+                        col,
+                    );
+                }
+            }
+        }
+    }
+
+    // Render local committed and active strokes
     let ink_color = Color32::from_rgb(137, 220, 235);
     for stroke in &pad.strokes {
         draw_normalized_stroke(&painter, rect, stroke, ink_color);

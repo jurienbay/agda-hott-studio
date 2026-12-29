@@ -1,39 +1,48 @@
 .TH AGDA-HOTT-STUDIO 1 "December 2026" "agda-hott-studio 0.1.0" "User Commands"
 .SH NAME
-agda-hott-studio \- Agda HoTT Studio: terminal and native GUI interactive theorem-proving environment for Cubical Agda and HoTT
+agda-hott-studio \- Agda HoTT Studio: terminal and native GPU-accelerated interactive theorem-proving environment for Cubical Agda, HoTT, and collaborative math blackboarding
 .SH SYNOPSIS
 .B agda-hott-studio
-[\fB\-\-studio\fR | \fB\-\-gui\fR]
+[\fB\-\-tui\fR | \fB\-\-gui\fR]
+[\fB\-\-host\fR \fIADDR\fR | \fB\-\-join\fR \fIWS_URL\fR]
 [\fIFILE.agda\fR]
 .br
 .B agda-hott-studio
 \fB\-\-help\fR
 .SH DESCRIPTION
 .B agda-hott-studio
-(Agda HoTT Studio) is an interactive proof assistant frontend for Agda (\fBagda \-\-interaction\-json\fR) designed for Homotopy Type Theory (HoTT), Cubical Agda, and synthetic differential geometry. It provides both a lightweight terminal user interface (\fB\-\-studio\fR, default) built with Ratatui and a native GPU-accelerated desktop interface (\fB\-\-gui\fR) built with egui.
+(Loki \(em Agda HoTT Studio) is an interactive proof assistant frontend for Agda (\fBagda \-\-interaction\-json\fR) designed for Homotopy Type Theory (HoTT), Cubical Agda, and synthetic differential geometry. It provides both a lightweight terminal user interface (\fB\-\-tui\fR, default) built with Ratatui and a native \fBwgpu\fR-accelerated desktop graphical interface (\fB\-\-gui\fR) built with egui.
+.PP
+When inspecting 2-dimensional Cubical path squares or \fBhcomp\fR tubes with three or more boundary constraints, the \fBGoal & Cubical Boundaries\fR pane automatically renders a spatial 2D plaquette diagram labeling all four faces and highlighting any open lid.
 .PP
 If \fIFILE.agda\fR is omitted, it opens or creates \fISandbox.agda\fR in the current working directory pre-populated with \fB\-\-cubical \-\-guardedness\fR options.
 .SH OPTIONS
 .TP
-.BR \-t ", " \-\-studio
+.BR \-t ", " \-\-tui
 Launch the terminal user interface (default).
 .TP
 .BR \-g ", " \-\-gui
-Launch the native desktop graphical interface.
+Launch the native \fBwgpu\fR-accelerated desktop graphical interface.
+.TP
+.BI \-\-host " ADDR"
+Start an embedded WebSocket CRDT relay server bound to \fIADDR\fR (for example \fB0.0.0.0:9420\fR) and join it locally for near real-time collaborative code editing and shared Pen Scratchpad blackboarding.
+.TP
+.BI \-\-join " WS_URL"
+Connect to an existing collaborative blackboard session at \fIWS_URL\fR (for example \fBws://127.0.0.1:9420\fR).
 .TP
 .BR \-h ", " \-\-help
 Print usage summary and exit.
 .SH DEFAULT KEYBINDINGS
-All keybindings are configurable in \fIagda-hott-studio.toml\fR and viewable inside the application by pressing \fBF1\fR.
+All keybindings and \fBfont_size\fR (default \fB15.0\fR, which also adjusts TUI pane density) are configurable in \fIagda-hott-studio.toml\fR and viewable inside the application by pressing \fBF1\fR.
 .SS Proof Tactics & Inspection
 .TP
 .B Ctrl+L
 Save active buffer and typecheck with Agda.
 .TP
 .B Tab
-Jump cursor into the next \fB{! !}\fR interaction hole and inspect its goal type, context, and Cubical boundary conditions.
+Jump cursor into the next \fB{! !}\fR interaction hole and inspect its goal type, context, and 1D/2D Cubical boundary conditions.
 .TP
-.B Ctrl+B / Alt+Space
+.B Ctrl+B
 Insert a new \fB{!  !}\fR hole and position the cursor inside it.
 .TP
 .B Ctrl+R
@@ -51,12 +60,25 @@ Generate the dependent type signature for a helper call written inside \fB{! hel
 .B Alt+V
 Insert the most recently generated helper lemma signature and stub directly above the current top-level declaration.
 .TP
+.B Alt+S
+Open the interactive \fBSearchAbout\fR modal to search imported \fIagda-cubical\fR lemmas by name or type signature and insert them at the cursor.
+.TP
+.B Alt+?
+Query why the symbol under the cursor is in scope.
+.TP
 .B Ctrl+N / Ctrl+D
 Open interactive prompt to normalize an expression or infer its type (scoped to the active hole if inside one).
+.TP
+.B Ctrl+G
+Abort an active long-running Agda command.
+.SS Pen Digitizer Scratchpad & Handwriting Recognition
+.TP
+.B Alt+D
+Toggle the pressure-sensitive \fBPen Scratchpad\fR drawer (\fB\-\-gui\fR vector canvas or \fB\-\-tui\fR sub-cell Braille canvas). Supports continuous left-to-right multi-symbol handwriting (\fB∀ x → p ≡ q\fR), optional auto-insert after pen lift, diagram retention (\fBKeep Diagram\fR), real-time collaborative ink sharing, and online handwriting learning (\fBTeach as / Learn\fR).
 .SS Navigation, Buffers & Editing
 .TP
-.B F1
-Toggle the interactive keybinding reference overlay.
+.B F1 / Shift+F1
+Toggle the interactive keybinding reference overlay (\fBF1\fR) or the About, Renderer & License dialog (\fBShift+F1\fR).
 .TP
 .B F12
 Go to definition of the symbol under the cursor (including into \fIagda-cubical\fR library modules).
@@ -74,7 +96,7 @@ Cycle between open file tabs (auto-saves dirty buffers).
 Save and close the active buffer tab.
 .TP
 .B Ctrl+S / Esc
-Save active buffer / Quit application (prompts twice if unsaved changes exist).
+Save active buffer / Close active overlay or quit application (prompts twice if unsaved changes exist).
 .TP
 .B Ctrl+Z / Ctrl+Y
 Undo / Redo buffer edits and reload Agda state.
@@ -86,10 +108,13 @@ Typing \fB\\\fR opens a searchable popup of HoTT, Cubical, and theoretical physi
 .SH FILES
 .TP
 .I ./agda-hott-studio.toml
-Per-project keybinding configuration file (auto-generated on first launch if absent).
+Per-project keybinding and \fBfont_size\fR configuration file (auto-generated on first launch if absent).
 .TP
 .I ~/.config/agda-hott-studio/config.toml
 User-wide fallback keybinding configuration file.
+.TP
+.I ~/.config/agda-hott-studio/pen-templates.toml
+Persistent user-trained handwriting templates learned by the \fB$P\fR point-cloud symbol recognizer.
 .SH AUTHORS
 Written by the Agda HoTT Studio contributors.
 .SH SEE ALSO

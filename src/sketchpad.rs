@@ -62,6 +62,7 @@ pub struct PenSketchpad {
     pub auto_commit_ms: Option<u64>,
     pub strokes: Vec<Vec<InkPoint>>,
     pub active_stroke: Vec<InkPoint>,
+    pub remote_strokes: Vec<([u8; 3], Vec<InkPoint>)>,
     pub last_pressure: f32,
     pub last_stroke_time: Option<Instant>,
     pub tokens: Vec<RecognizedToken>,
@@ -92,6 +93,7 @@ impl PenSketchpad {
             auto_commit_ms: None,
             strokes: Vec::new(),
             active_stroke: Vec::new(),
+            remote_strokes: Vec::new(),
             last_pressure: 0.65,
             last_stroke_time: None,
             tokens: Vec::new(),
@@ -119,16 +121,36 @@ impl PenSketchpad {
         }
     }
 
-    pub fn finish_stroke(&mut self) {
-        if !self.active_stroke.is_empty() {
-            let finished = std::mem::take(&mut self.active_stroke);
-            self.strokes.push(finished);
-            self.last_stroke_time = Some(Instant::now());
-            self.recompute_tokens();
+    pub fn finish_stroke(&mut self) -> Option<Vec<(f32, f32, f32)>> {
+        if self.active_stroke.is_empty() {
+            return None;
+        }
+        let finished = std::mem::take(&mut self.active_stroke);
+        let tuples: Vec<(f32, f32, f32)> =
+            finished.iter().map(|p| (p.x, p.y, p.pressure)).collect();
+        self.strokes.push(finished);
+        self.last_stroke_time = Some(Instant::now());
+        self.recompute_tokens();
+        Some(tuples)
+    }
+
+    pub fn add_remote_stroke(&mut self, color: [u8; 3], points: &[(f32, f32, f32)]) {
+        let stroke: Vec<InkPoint> = points
+            .iter()
+            .map(|&(x, y, pressure)| InkPoint { x, y, pressure })
+            .collect();
+        if !stroke.is_empty() {
+            self.remote_strokes.push((color, stroke));
         }
     }
 
-    /// Checks whether auto-commit timer elapsed during continuous writing.
+    pub fn current_stroke_tuples(&self) -> Vec<(f32, f32, f32)> {
+        self.active_stroke
+            .iter()
+            .map(|p| (p.x, p.y, p.pressure))
+            .collect()
+    }
+
     pub fn poll_auto_commit(&mut self) -> Option<String> {
         let delay = self.auto_commit_ms?;
         let last = self.last_stroke_time?;
@@ -145,6 +167,7 @@ impl PenSketchpad {
     pub fn clear(&mut self) {
         self.strokes.clear();
         self.active_stroke.clear();
+        self.remote_strokes.clear();
         self.tokens.clear();
         self.selected_token = None;
         self.last_stroke_time = None;
