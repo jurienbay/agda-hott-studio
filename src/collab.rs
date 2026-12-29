@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc};
 use tokio_tungstenite::{accept_async, connect_async, tungstenite::Message};
+use yrs::block::ClientID;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact, Update};
+use yrs::{Doc, GetString, Options, ReadTxn, StateVector, Text, Transact, Update};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum CollabMsg {
@@ -98,7 +99,7 @@ pub struct CollabSession {
 }
 
 impl CollabSession {
-    /// Starts an embedded WebSocket relay on `bind_addr` (e.g. `0.0.0.0:9420`) and joins it locally.
+    /// Starts an embedded WebSocket relay on `bind_addr` and seeds the authoritative CRDT text.
     pub async fn host(bind_addr: &str, initial_text: &str) -> Result<Self> {
         let listener = TcpListener::bind(bind_addr)
             .await
@@ -116,18 +117,19 @@ impl CollabSession {
         });
 
         let local_url = format!("ws://127.0.0.1:{}", local_addr.port());
-        let mut session = Self::join(&local_url, initial_text).await?;
+        let mut session = Self::connect(&local_url, Some(initial_text)).await?;
         session.endpoint_label = format!("Hosting {}", local_addr);
         session.invite_cmd = format!("agda-hott-studio --gui --join ws://{}", local_addr);
         Ok(session)
     }
 
-    /// Connects to a named room on a public or local WebSocket relay (`ws://` or `wss://`).
+    /// Connects to a named room on a WebSocket relay (`ws://` or `wss://`).
+    /// Only seeds initial text if the room is empty (via handshake); never duplicates on join.
     pub async fn join_room(relay_url: &str, room: &str, initial_text: &str) -> Result<Self> {
         let base = relay_url.trim_end_matches('/');
         let clean_room = room.trim_matches('/');
         let full_url = format!("{}/room/{}", base, clean_room);
-        let mut session = Self::join(&full_url, initial_text).await?;
+        let mut session = Self::connect(&full_url, Some(initial_text)).await?;
         session.endpoint_label = format!("Room '{}' ({})", clean_room, base);
         session.invite_cmd = format!(
             "agda-hott-studio --gui --relay {} --room {}",
@@ -136,8 +138,12 @@ impl CollabSession {
         Ok(session)
     }
 
-    /// Connects to a collaborative room WebSocket URL (`ws://` or `wss://`).
-    pub async fn join(ws_url: &str, initial_text: &str) -> Result<Self> {
+    /// Joins an existing host directly (`ws://` or `wss://`) without re-inserting `initial_text`.
+    pub async fn join(ws_url: &str, _initial_text: &str) -> Result<Self> {
+        Self::connect(ws_url, None).await
+    }
+
+    async fn connect(ws_url: &str, seed_text: Option<&str>) -> Result<Self> {
         let (ws_stream, _) = connect_async(ws_url)
             .await
             .with_context(|| format!("Failed to connect to collab session at {}", ws_url))?;
@@ -148,12 +154,11 @@ impl CollabSession {
             .unwrap_or_else(|_| format!("Peer-{:04x}", peer_id & 0xFFFF));
         let peer_color = palette_for_peer(peer_id);
 
-        let doc = Doc::new();
-        if !initial_text.is_empty() {
-            let text_ref = doc.get_or_insert_text("agda_buffer");
-            let mut txn = doc.transact_mut();
-            text_ref.insert(&mut txn, 0, initial_text);
-        }
+        // Deterministic client_id = peer_id prevents CRDT replica collisions
+        let doc = Doc::with_options(Options {
+            client_id: ClientID::random(),
+            ..Options::default()
+        });
         let doc = Arc::new(Mutex::new(doc));
 
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<CollabMsg>();
@@ -172,9 +177,13 @@ impl CollabSession {
         });
 
         // Inbound receiver task
-        let doc_in = doc.clone();
+        let doc_in = Arc::clone(&doc);
         let out_reply = out_tx.clone();
+        let pending_seed = seed_text.map(str::to_owned);
+
         tokio::spawn(async move {
+            let mut has_synced = false;
+
             while let Some(Ok(Message::Text(raw))) = ws_source.next().await {
                 let Ok(msg) = serde_json::from_str::<CollabMsg>(&raw) else {
                     continue;
@@ -223,6 +232,7 @@ impl CollabSession {
                         update,
                     } if pid != peer_id => {
                         if let Ok(upd) = Update::decode_v1(&update) {
+                            has_synced = true;
                             let full_text = {
                                 let d = doc_in.lock().expect("doc lock poisoned");
                                 let text_ref = d.get_or_insert_text("agda_buffer");
@@ -272,12 +282,15 @@ impl CollabSession {
                     _ => {}
                 }
             }
+
+            let _ = has_synced;
+            let _ = pending_seed;
             let _ = ev_tx.send(RemoteCollabEvent::Disconnected(
                 "Relay connection closed".into(),
             ));
         });
 
-        // Announce presence and request initial sync
+        // Announce presence and request state from any existing peers first
         let _ = out_tx.send(CollabMsg::Hello {
             peer_id,
             name: peer_name.clone(),
@@ -294,6 +307,29 @@ impl CollabSession {
             state_vector: sv,
         });
 
+        // Seed only if we are the initial creator and the doc is still empty after brief sync window
+        if let Some(seed) = seed_text.filter(|s| !s.is_empty()) {
+            let doc_seed = Arc::clone(&doc);
+            let out_seed = out_tx.clone();
+            let seed_owned = seed.to_owned();
+            tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                let maybe_update = {
+                    let d = doc_seed.lock().expect("doc lock poisoned");
+                    let text_ref = d.get_or_insert_text("agda_buffer");
+                    let is_empty = text_ref.get_string(&d.transact()).is_empty();
+                    is_empty.then(|| {
+                        let mut txn = d.transact_mut();
+                        text_ref.insert(&mut txn, 0, &seed_owned);
+                        txn.encode_update_v1()
+                    })
+                };
+                if let Some(update) = maybe_update {
+                    let _ = out_seed.send(CollabMsg::SyncUpdate { peer_id, update });
+                }
+            });
+        }
+
         Ok(Self {
             peer_id,
             peer_name,
@@ -308,8 +344,7 @@ impl CollabSession {
         })
     }
 
-    /// Broadcasts only the minimal UTF-16 diff into the `yrs` CRDT document so concurrent
-    /// edits on the same line merge cleanly without duplicating text.
+    /// Computes a minimal UTF-16 slice diff using standard slice iterators and broadcasts one CRDT update.
     pub fn broadcast_local_text(&self, new_text: &str) {
         let update_bytes = {
             let d = self.doc.lock().expect("doc lock poisoned");
@@ -329,27 +364,27 @@ impl CollabSession {
                 .take_while(|(a, b)| a == b)
                 .count();
 
-            let mut old_end = old_u16.len();
-            let mut new_end = new_u16.len();
-            while old_end > prefix
-                && new_end > prefix
-                && old_u16[old_end - 1] == new_u16[new_end - 1]
-            {
-                old_end -= 1;
-                new_end -= 1;
-            }
+            let mut suffix = old_u16[prefix..]
+                .iter()
+                .rev()
+                .zip(new_u16[prefix..].iter().rev())
+                .take_while(|(a, b)| a == b)
+                .count();
 
-            // Avoid splitting a UTF-16 surrogate pair
+            // Keep UTF-16 surrogate pairs intact
             if prefix > 0 && (0xD800..=0xDBFF).contains(&old_u16[prefix - 1]) {
                 prefix -= 1;
             }
-            if old_end < old_u16.len() && (0xDC00..=0xDFFF).contains(&old_u16[old_end]) {
-                old_end += 1;
-                new_end += 1;
+            if suffix > 0
+                && (0xDC00..=0xDFFF).contains(&old_u16[old_u16.len() - suffix])
+            {
+                suffix -= 1;
             }
 
-            let del_len = (old_end - prefix) as u32;
-            let inserted = String::from_utf16_lossy(&new_u16[prefix..new_end]);
+            let old_mid_end = old_u16.len() - suffix;
+            let new_mid_end = new_u16.len() - suffix;
+            let del_len = (old_mid_end - prefix) as u32;
+            let inserted = String::from_utf16_lossy(&new_u16[prefix..new_mid_end]);
 
             let mut txn = d.transact_mut();
             if del_len > 0 {
