@@ -41,15 +41,17 @@ pub enum CollabMode {
     None,
     Host(String),
     Join(String),
-    Room { relay_url: String, room: String },
+    Room {
+        relay_url: Option<String>,
+        room: String,
+    },
 }
 
 fn parse_args() -> (FrontendMode, CollabMode, PathBuf) {
     let mut mode = FrontendMode::Tui;
     let mut collab_mode = CollabMode::None;
     let mut room_arg: Option<String> = None;
-    let mut relay_arg = std::env::var("AGDA_HOTT_RELAY")
-        .unwrap_or_else(|_| "ws://127.0.0.1:9420".to_string());
+    let mut relay_arg: Option<String> = env::var("AGDA_HOTT_RELAY").ok();
     let mut file_arg = None;
 
     let mut args = env::args().skip(1);
@@ -72,7 +74,7 @@ fn parse_args() -> (FrontendMode, CollabMode, PathBuf) {
             }
             "--relay" => {
                 if let Some(url) = args.next() {
-                    relay_arg = url;
+                    relay_arg = Some(url);
                 }
             }
             "--help" | "-h" => {
@@ -114,7 +116,8 @@ async fn run_tui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
         CollabMode::Host(addr) => Some(CollabSession::host(&addr, &initial_text).await?),
         CollabMode::Join(url) => Some(CollabSession::join(&url, &initial_text).await?),
         CollabMode::Room { relay_url, room } => {
-            Some(CollabSession::join_room(&relay_url, &room, &initial_text).await?)
+            let effective_relay = relay_url.unwrap_or_else(|| app.keys.relay_url.clone());
+            Some(CollabSession::join_room(&effective_relay, &room, &initial_text).await?)
         }
     };
     if let Some(ref session) = app.collab {
@@ -134,11 +137,7 @@ async fn run_tui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
     loop {
         terminal.draw(|f| ui::draw_ui(f, &mut app))?;
 
-        let mut collab_reload = false;
         if app.poll_collab() {
-            collab_reload = true;
-        }
-        if collab_reload {
             app.buffers.active_mut().save()?;
             agda.load().await?;
         }

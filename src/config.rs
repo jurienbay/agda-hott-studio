@@ -15,6 +15,7 @@ macro_rules! define_keybindings {
         #[serde(default)]
         pub struct KeyBindings {
             pub font_size: f32,
+            pub relay_url: String,
             $( pub $field: String, )*
         }
 
@@ -22,6 +23,7 @@ macro_rules! define_keybindings {
             fn default() -> Self {
                 Self {
                     font_size: 15.0,
+                    relay_url: "ws://127.0.0.1:9420".into(),
                     $( $field: $default.into(), )*
                 }
             }
@@ -75,7 +77,7 @@ define_keybindings! {
 }
 
 impl KeyBindings {
-    /// Loads keybindings from `./agda-hott-studio.toml` (or creates it on first launch).
+    /// Loads keybindings and settings from `./agda-hott-studio.toml` (or creates it on first launch).
     pub fn load() -> Self {
         let local_path = PathBuf::from("agda-hott-studio.toml");
         let home_cfg = std::env::var("HOME")
@@ -94,7 +96,7 @@ impl KeyBindings {
 
         let defaults = Self::default();
         if let Ok(serialized) = toml::to_string_pretty(&defaults) {
-            let header = "# Agda HoTT Studio Keybindings & Settings\n# Format examples: \"Ctrl+l\", \"Alt+Left\", \"F1\", \"Shift+F1\", \"Tab\", \"Esc\"\n\n";
+            let header = "# Agda HoTT Studio Keybindings & Settings\n# Format examples: \"Ctrl+l\", \"Alt+Left\", \"F1\", \"Shift+F1\", \"Tab\", \"Esc\"\n# Set relay_url = \"wss://example.com\" so `--room <name>` connects automatically.\n\n";
             let _ = fs::write(&local_path, format!("{}{}", header, serialized));
         }
         defaults

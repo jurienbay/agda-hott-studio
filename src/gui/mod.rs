@@ -83,7 +83,8 @@ pub fn run_gui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
             CollabMode::Host(addr) => Some(CollabSession::host(&addr, &initial_text).await?),
             CollabMode::Join(url) => Some(CollabSession::join(&url, &initial_text).await?),
             CollabMode::Room { relay_url, room } => {
-                Some(CollabSession::join_room(&relay_url, &room, &initial_text).await?)
+                let effective_relay = relay_url.unwrap_or_else(|| app.keys.relay_url.clone());
+                Some(CollabSession::join_room(&effective_relay, &room, &initial_text).await?)
             }
         };
         if let Some(ref session) = app.collab {
