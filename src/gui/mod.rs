@@ -198,9 +198,6 @@ impl AgdaGuiApp {
             if rope_now != self.editor_text {
                 self.editor_text = rope_now;
                 self.pending_cursor = Some(self.app.buffers.active().cursor_char);
-                if let Some(ref session) = self.app.collab {
-                    session.broadcast_local_text(&self.editor_text);
-                }
             }
         }
     }
@@ -359,10 +356,13 @@ impl eframe::App for AgdaGuiApp {
 
         // 2. Consume configured TOML keybindings when no text-input modal is active
         if !self.app.unicode.is_active()
-            && self.app.outline.is_none()
-            && self.app.switcher.is_none()
-            && self.app.prompt.is_none()
-            && self.app.search_about.is_none()
+            && self.app.outline.is_some()
+            && self.app.switcher.is_some()
+            && self.app.prompt.is_some()
+            && self.app.search_about.is_some()
+        {
+        } else if !self.app.unicode.is_active()
+            && !self.modal_open()
             && let Some(action) = ctx.input_mut(|i| self.app.keys.consume_egui(i))
         {
             self.execute_action(&ctx, action);

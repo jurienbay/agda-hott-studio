@@ -1,6 +1,6 @@
 use crate::agda::AgdaEvent;
 use crate::buffer::{BufferManager, BufferState};
-use crate::collab::{CollabSession, RemoteCollabEvent, RemotePeer};
+use crate::collab::{CollabMsg, CollabSession, RemotePeer};
 use crate::config::{EditorAction, KeyBindings};
 use crate::outline::{build_outline_picker, OutlinePicker};
 use crate::search::SearchAboutState;
@@ -275,44 +275,23 @@ impl App {
         true
     }
 
-    /// Drains inbound CRDT & blackboard messages from peers.
+    /// Drains inbound CRDT & blackboard messages sequentially on the UI thread.
     /// Returns `true` when the active `.agda` buffer text was updated remotely.
     pub fn poll_collab(&mut self) -> bool {
         let Some(ref mut session) = self.collab else {
             return false;
         };
 
+        session.maybe_seed_initial();
+
         let mut text_changed = false;
-        while let Ok(ev) = session.rx.try_recv() {
-            match ev {
-                RemoteCollabEvent::TextUpdated(new_text) => {
-                    let buf = self.buffers.active_mut();
-                    let old_text = buf.rope.to_string();
-                    if old_text != new_text {
-                        let old_chars: Vec<char> = old_text.chars().collect();
-                        let new_chars: Vec<char> = new_text.chars().collect();
-                        let mut prefix = 0usize;
-                        while prefix < old_chars.len()
-                            && prefix < new_chars.len()
-                            && old_chars[prefix] == new_chars[prefix]
-                        {
-                            prefix += 1;
-                        }
-                        if prefix <= buf.cursor_char {
-                            let delta = new_chars.len() as isize - old_chars.len() as isize;
-                            buf.cursor_char = (buf.cursor_char as isize + delta).max(0) as usize;
-                        }
-                        buf.rope = ropey::Rope::from_str(&new_text);
-                        buf.cursor_char = buf.cursor_char.min(buf.rope.len_chars());
-                        buf.dirty = true;
-                        text_changed = true;
-                    }
-                }
-                RemoteCollabEvent::PeerJoined {
+        while let Ok(msg) = session.rx.try_recv() {
+            match msg {
+                CollabMsg::Hello {
                     peer_id,
                     name,
                     color,
-                } => {
+                } if peer_id != session.peer_id => {
                     self.status_msg = format!("🌐 {} joined the blackboard", name);
                     session.peers.insert(
                         peer_id,
@@ -324,42 +303,73 @@ impl App {
                             live_stroke: Vec::new(),
                         },
                     );
+                    session.send_sync_step1();
                 }
-                RemoteCollabEvent::PeerCursor {
+                CollabMsg::SyncStep1 {
+                    peer_id,
+                    state_vector,
+                } if peer_id != session.peer_id => {
+                    session.reply_sync_step1(&state_vector);
+                }
+                CollabMsg::SyncUpdate { peer_id, update } if peer_id != session.peer_id => {
+                    if let Some(new_text) = session.apply_remote_update(&update) {
+                        let buf = self.buffers.active_mut();
+                        let old_text = buf.rope.to_string();
+                        if old_text != new_text {
+                            let prefix_chars = old_text
+                                .chars()
+                                .zip(new_text.chars())
+                                .take_while(|(a, b)| a == b)
+                                .count();
+                            if prefix_chars <= buf.cursor_char {
+                                let delta = new_text.chars().count() as isize
+                                    - old_text.chars().count() as isize;
+                                buf.cursor_char =
+                                    (buf.cursor_char as isize + delta).max(0) as usize;
+                            }
+                            buf.rope = ropey::Rope::from_str(&new_text);
+                            buf.cursor_char = buf.cursor_char.min(buf.rope.len_chars());
+                            buf.dirty = true;
+                            text_changed = true;
+                        }
+                    }
+                }
+                CollabMsg::CursorMove {
                     peer_id,
                     char_offset,
                     active_goal,
-                } => {
+                } if peer_id != session.peer_id => {
                     if let Some(peer) = session.peers.get_mut(&peer_id) {
                         peer.cursor_char = char_offset;
                         peer.active_goal = active_goal;
                     }
                 }
-                RemoteCollabEvent::RemoteLiveInk { peer_id, points } => {
+                CollabMsg::LiveInk { peer_id, points } if peer_id != session.peer_id => {
                     if let Some(peer) = session.peers.get_mut(&peer_id) {
                         peer.live_stroke = points;
                     }
                 }
-                RemoteCollabEvent::RemoteCommitStroke {
+                CollabMsg::CommitStroke {
                     peer_id,
                     color,
                     points,
-                } => {
+                } if peer_id != session.peer_id => {
                     if let Some(peer) = session.peers.get_mut(&peer_id) {
                         peer.live_stroke.clear();
                     }
                     self.sketchpad.add_remote_stroke(color, &points);
                 }
-                RemoteCollabEvent::RemoteClearPad => {
+                CollabMsg::ClearPad { peer_id } if peer_id != session.peer_id => {
                     self.sketchpad.clear();
                     for peer in session.peers.values_mut() {
                         peer.live_stroke.clear();
                     }
                 }
-                RemoteCollabEvent::Disconnected(reason) => {
+                CollabMsg::Disconnected(reason) => {
                     session.connected = false;
                     self.status_msg = format!("⚠ Collab disconnected: {}", reason);
                 }
+                _ => {}
             }
         }
         text_changed
