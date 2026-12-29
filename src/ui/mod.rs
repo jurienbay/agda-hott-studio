@@ -131,6 +131,9 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
     if let Some(ref mut switcher) = app.switcher {
         modals::draw_switcher_modal(f, switcher, f.area());
     }
+    if let Some(ref mut search) = app.search_about {
+        modals::draw_search_about_modal(f, search, f.area());
+    }
     if app.show_help {
         modals::draw_help_modal(f, &app.keys, f.area());
     }
@@ -182,8 +185,11 @@ fn draw_buffer_tabs(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_bottom_bar(f: &mut Frame, app: &App, area: Rect) {
-    let modal_open =
-        app.outline.is_some() || app.switcher.is_some() || app.show_help || app.show_about;
+    let modal_open = app.outline.is_some()
+        || app.switcher.is_some()
+        || app.search_about.is_some()
+        || app.show_help
+        || app.show_about;
     if let Some(ref prompt) = app.prompt {
         let scope = match app.buffers.active().goals.active_goal_id {
             Some(id) => format!(" [in ?{}]", id),
@@ -324,8 +330,11 @@ fn draw_editor_pane(f: &mut Frame, app: &mut App, area: Rect) {
         );
     }
 
-    let modal_open =
-        app.outline.is_some() || app.switcher.is_some() || app.show_help || app.show_about;
+    let modal_open = app.outline.is_some()
+        || app.switcher.is_some()
+        || app.search_about.is_some()
+        || app.show_help
+        || app.show_about;
     if app.prompt.is_none()
         && !modal_open
         && cursor_line >= buf.scroll_offset
@@ -380,15 +389,17 @@ fn style_line_window(
 
     // 2. Active selection highlight
     if let Some((sel_s, sel_e)) = buf.selection_range()
-        && sel_e > line_start && sel_s < line_end {
-            let s = sel_s.saturating_sub(line_start);
-            let e = (sel_e - line_start).min(len);
-            let sel_style = Style::default()
-                .fg(Color::White)
-                .bg(Color::Rgb(58, 82, 128))
-                .add_modifier(Modifier::BOLD);
-            styles[s..e].fill(sel_style);
-        }
+        && sel_e > line_start
+        && sel_s < line_end
+    {
+        let s = sel_s.saturating_sub(line_start);
+        let e = (sel_e - line_start).min(len);
+        let sel_style = Style::default()
+            .fg(Color::White)
+            .bg(Color::Rgb(58, 82, 128))
+            .add_modifier(Modifier::BOLD);
+        styles[s..e].fill(sel_style);
+    }
 
     // 3. `{! !}` goal highlight
     let active_goal = Style::default()

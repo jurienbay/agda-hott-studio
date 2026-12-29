@@ -10,6 +10,7 @@ mod history;
 mod input;
 mod outline;
 mod picker;
+mod search;
 mod sketchpad;
 mod span;
 mod switcher;

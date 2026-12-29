@@ -41,6 +41,7 @@ pub async fn handle_mouse_event(
 ) -> Result<()> {
     if app.show_help
         || app.show_about
+        || app.search_about.is_some()
         || app.outline.is_some()
         || app.switcher.is_some()
         || app.prompt.is_some()
@@ -223,6 +224,66 @@ pub async fn handle_key_event(
 
     if app.keys.resolve(&key) != Some(EditorAction::Quit) {
         app.quit_armed = false;
+    }
+
+    // 0. Search Library Lemmas Modal (`Alt+S`)
+    if let Some(mut modal) = app.search_about.take() {
+        if modal.unicode.is_active() {
+            match key.code {
+                KeyCode::Up => modal.unicode.select_prev(),
+                KeyCode::Down => modal.unicode.select_next(),
+                KeyCode::Tab | KeyCode::Enter => {
+                    if let Some(sym) = modal.unicode.commit_selected() {
+                        modal.query.push_str(&sym);
+                    }
+                }
+                KeyCode::Esc => {
+                    if let Some(raw) = modal.unicode.cancel() {
+                        modal.query.push_str(&raw);
+                    }
+                }
+                KeyCode::Backspace => modal.backspace(),
+                KeyCode::Char(c) => modal.push_char(c),
+                _ => {}
+            }
+            app.search_about = Some(modal);
+            return Ok(false);
+        }
+
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Up => {
+                modal.select_prev();
+                app.search_about = Some(modal);
+            }
+            KeyCode::Down => {
+                modal.select_next();
+                app.search_about = Some(modal);
+            }
+            KeyCode::Tab => {
+                if let Some(name) = modal.selected_name() {
+                    app.buffers.active_mut().insert_text(name);
+                }
+            }
+            KeyCode::Enter => {
+                let q = modal.query.trim().to_string();
+                if !q.is_empty() {
+                    modal.searching = true;
+                    app.search_about = Some(modal);
+                    agda.search_about(&q).await?;
+                }
+            }
+            KeyCode::Backspace => {
+                modal.backspace();
+                app.search_about = Some(modal);
+            }
+            KeyCode::Char(c) => {
+                modal.push_char(c);
+                app.search_about = Some(modal);
+            }
+            _ => app.search_about = Some(modal),
+        }
+        return Ok(false);
     }
 
     // 1. File Switcher Modal (`Ctrl+P`)

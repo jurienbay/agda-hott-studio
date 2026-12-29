@@ -47,6 +47,7 @@ define_keybindings! {
     Abort            => abort            : "Ctrl+g",
     GotoDefinition   => goto_definition  : "F12",
     WhyInScope       => why_in_scope     : "Alt+?",
+    SearchAbout      => search_about     : "Alt+s",
     InsertHole       => insert_hole      : "Ctrl+b",
     DeleteLine       => delete_line      : "Ctrl+k",
     ToggleComment    => toggle_comment   : "Ctrl+/",

@@ -4,6 +4,7 @@ use eframe::egui::{self, Color32};
 
 pub struct GuiModalOutcome {
     pub submit_prompt: Option<(PromptKind, String)>,
+    pub submit_search_about: Option<String>,
     pub jump_to_char: Option<usize>,
     pub switch_to_path: Option<std::path::PathBuf>,
     pub insert_unicode: Option<String>,
@@ -12,6 +13,7 @@ pub struct GuiModalOutcome {
 pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiModalOutcome {
     let mut outcome = GuiModalOutcome {
         submit_prompt: None,
+        submit_search_about: None,
         jump_to_char: None,
         switch_to_path: None,
         insert_unicode: None,
@@ -163,7 +165,66 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiM
         }
     }
 
-    // 5. Keybinding Reference Modal (`F1`)
+    // 5. Search Library Lemmas Window (`Alt+S`)
+    if let Some(mut search) = app.search_about.take() {
+        let mut open = true;
+        let mut cancelled = false;
+        let mut picked_lemma = None;
+
+        egui::Window::new("Search Library Lemmas (Agda SearchAbout)")
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(640.0)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let resp = ui.add(
+                        egui::TextEdit::singleline(&mut search.query)
+                            .desired_width(480.0)
+                            .hint_text("e.g. PathP, transport, isContr"),
+                    );
+                    resp.request_focus();
+                    let enter_pressed = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (ui.button("Search").clicked() || enter_pressed)
+                        && !search.query.trim().is_empty()
+                    {
+                        search.searching = true;
+                        outcome.submit_search_about = Some(search.query.trim().to_string());
+                    }
+                });
+
+                if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    cancelled = true;
+                }
+
+                ui.separator();
+
+                if search.searching {
+                    ui.label("Searching imported Agda modules...");
+                } else if search.items.is_empty() {
+                    egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                        ui.monospace(&search.raw_output);
+                    });
+                } else {
+                    ui.small("Click a lemma to insert its name at the cursor:");
+                    egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                        for item in &search.items {
+                            let row = format!("{} : {}", item.name, item.signature);
+                            if ui.selectable_label(false, row).clicked() {
+                                picked_lemma = Some(item.name.clone());
+                            }
+                        }
+                    });
+                }
+            });
+
+        if let Some(name) = picked_lemma {
+            outcome.insert_unicode = Some(name);
+        } else if open && !cancelled {
+            app.search_about = Some(search);
+        }
+    }
+
+    // 6. Keybinding Reference Modal (`F1`)
     if app.show_help {
         let mut open = true;
         egui::Window::new("Agda HoTT Studio — Keybindings (agda-hott-studio.toml)")
@@ -178,10 +239,10 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiM
                         (&k.next_goal, "Jump to next hole", &k.close_buffer, "Close active tab"),
                         (&k.insert_hole, "Insert {!  !} hole", &k.open_outline, "Jump to lemma / decl"),
                         (&k.refine, "Refine / give goal", &k.goto_definition, "Go to definition"),
-                        (&k.auto_proof, "Auto-proof search", &k.prompt_normalize, "Normalize expression"),
-                        (&k.case_split, "Case split {! var !}", &k.prompt_infer_type, "Infer expression type"),
-                        (&k.helper_function, "Generate helper sig", &k.insert_helper, "Insert helper above"),
-                        (&k.why_in_scope, "Why in scope", &k.abort, "Abort Agda command"),
+                        (&k.auto_proof, "Auto-proof search", &k.search_about, "Search library lemmas"),
+                        (&k.case_split, "Case split {! var !}", &k.prompt_normalize, "Normalize expression"),
+                        (&k.helper_function, "Generate helper sig", &k.prompt_infer_type, "Infer expression type"),
+                        (&k.why_in_scope, "Why in scope", &k.insert_helper, "Insert helper above"),
                         (&k.toggle_comment, "Toggle -- comment", &k.undo, "Undo (+ reload)"),
                         (&k.copy, "Copy selection / line", &k.paste, "Paste from clipboard"),
                         (&k.delete_line, "Delete current line", &k.about, "About & License info"),
@@ -202,7 +263,7 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiM
         }
     }
 
-    // 6. About Modal (`Shift+F1`)
+    // 7. About Modal (`Shift+F1`)
     if app.show_about {
         let mut open = true;
         egui::Window::new("About Agda HoTT Studio")

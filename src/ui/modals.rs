@@ -1,3 +1,4 @@
+use crate::search::SearchAboutState;
 use crate::config::KeyBindings;
 use crate::outline::OutlinePicker;
 use crate::switcher::FileSwitcher;
@@ -6,7 +7,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Clear, List, ListItem, Paragraph},
+    widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
     Frame,
 };
 
@@ -258,6 +259,96 @@ pub fn draw_switcher_modal(f: &mut Frame, switcher: &mut FileSwitcher, full_area
     f.render_stateful_widget(list, chunks[1], &mut switcher.state);
 }
 
+pub fn draw_search_about_modal(f: &mut Frame, search: &mut SearchAboutState, full_area: Rect) {
+    let total = search.items.len();
+    let modal_area = centered_rect(full_area, 76, 65, 54, 12);
+
+    let status_tag = if search.searching {
+        "Searching...".to_string()
+    } else if total > 0 {
+        format!("{}/{}", search.selected + 1, total)
+    } else {
+        "0 results".to_string()
+    };
+
+    let outer = Block::default()
+        .title(format!(
+            " Search Library Lemmas ({}) — Enter: Search | Tab: Insert | Esc: Close ",
+            status_tag
+        ))
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(Color::LightCyan))
+        .style(Style::default().bg(Color::Rgb(18, 22, 30)));
+
+    let inner = outer.inner(modal_area);
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Length(2), Constraint::Min(1)])
+        .split(inner);
+
+    f.render_widget(Clear, modal_area);
+    f.render_widget(outer, modal_area);
+
+    let unicode_hint = search
+        .unicode
+        .active_seq()
+        .map(|s| format!(" (\\{})", s))
+        .unwrap_or_default();
+
+    let query_bar = Paragraph::new(vec![
+        Line::from(vec![
+            Span::styled(
+                " About: ",
+                Style::default()
+                    .fg(Color::LightCyan)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(search.query.clone(), Style::default().fg(Color::White)),
+            Span::styled("▏", Style::default().fg(Color::LightCyan)),
+            Span::styled(unicode_hint, Style::default().fg(Color::Yellow)),
+        ]),
+        Line::from(Span::styled(
+            "─".repeat(inner.width as usize),
+            Style::default().fg(Color::DarkGray),
+        )),
+    ]);
+    f.render_widget(query_bar, chunks[0]);
+
+    if search.items.is_empty() {
+        let fallback = Paragraph::new(search.raw_output.as_str())
+            .style(Style::default().fg(Color::Gray))
+            .wrap(Wrap { trim: false });
+        f.render_widget(fallback, chunks[1]);
+    } else {
+        let items: Vec<ListItem<'static>> = search
+            .items
+            .iter()
+            .map(|item| {
+                ListItem::new(Line::from(vec![
+                    Span::styled(
+                        format!(" {} ", item.name),
+                        Style::default()
+                            .fg(Color::LightCyan)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(": ", Style::default().fg(Color::Yellow)),
+                    Span::styled(item.signature.clone(), Style::default().fg(Color::White)),
+                ]))
+            })
+            .collect();
+
+        let mut state = ListState::default();
+        state.select(Some(search.selected));
+        let list = List::new(items).highlight_style(
+            Style::default()
+                .fg(Color::Black)
+                .bg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
+        );
+        f.render_stateful_widget(list, chunks[1], &mut state);
+    }
+}
+
 pub fn draw_help_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
     let modal_width = 76u16.min(full_area.width.saturating_sub(2));
     let modal_height = 25u16.min(full_area.height.saturating_sub(2));
@@ -307,9 +398,9 @@ pub fn draw_help_modal(f: &mut Frame, keys: &KeyBindings, full_area: Rect) {
         row(&keys.insert_hole, "Insert new {!  !} hole", &tab_pair, "Previous / next file tab"),
         row(&keys.refine, "Refine / give expression", &keys.open_outline, "Jump to lemma / definition"),
         row(&keys.auto_proof, "Auto-proof search (Agsy)", &keys.goto_definition, "Go to definition (stdlib)"),
-        row(&keys.case_split, "Case split {! var !}", &keys.why_in_scope, "Why symbol is in scope"),
-        row(&keys.helper_function, "Generate helper signature", &keys.prompt_normalize, "Normalize expression"),
-        row(&keys.insert_helper, "Insert helper above lemma", &keys.prompt_infer_type, "Infer type of expression"),
+        row(&keys.case_split, "Case split {! var !}", &keys.search_about, "Search library lemmas"),
+        row(&keys.helper_function, "Generate helper signature", &keys.why_in_scope, "Why symbol is in scope"),
+        row(&keys.insert_helper, "Insert helper above lemma", &keys.prompt_normalize, "Normalize expression"),
         row(&keys.abort, "Abort long Agda command", &scroll_pair, "Scroll Goal/Boundary pane"),
         Line::from(""),
         Line::from(vec![

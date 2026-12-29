@@ -197,6 +197,7 @@ impl AgdaGuiApp {
         self.app.outline.is_some()
             || self.app.switcher.is_some()
             || self.app.prompt.is_some()
+            || self.app.search_about.is_some()
             || self.app.show_help
             || self.app.show_about
     }
@@ -321,6 +322,7 @@ impl eframe::App for AgdaGuiApp {
             && self.app.outline.is_none()
             && self.app.switcher.is_none()
             && self.app.prompt.is_none()
+            && self.app.search_about.is_none()
             && let Some(action) = ctx.input_mut(|i| self.app.keys.consume_egui(i)) {
                 self.execute_action(&ctx, action);
             }
@@ -346,6 +348,9 @@ impl eframe::App for AgdaGuiApp {
 
                 if ui.button(format!("▶ Load ({})", self.app.keys.load)).clicked() {
                     self.execute_action(&ctx, EditorAction::Load);
+                }
+                if ui.button(format!("🔍 Search ({})", self.app.keys.search_about)).clicked() {
+                    self.execute_action(&ctx, EditorAction::SearchAbout);
                 }
                 if ui.button(format!("➕ Hole ({})", self.app.keys.insert_hole)).clicked() {
                     self.execute_action(&ctx, EditorAction::InsertHole);
@@ -501,6 +506,9 @@ impl eframe::App for AgdaGuiApp {
         let outcome = modals::render_modals(&ctx, &mut self.app, &self.gpu_info);
         if let Some(sym) = outcome.insert_unicode {
             self.insert_unicode_resolved(&sym);
+        }
+        if let Some(query) = outcome.submit_search_about {
+            let _ = self.rt.block_on(self.agda.search_about(&query));
         }
         if let Some(offset) = outcome.jump_to_char {
             let buf = self.app.buffers.active_mut();

@@ -41,6 +41,7 @@ pub enum AgdaEvent {
     InferredType(String),
     HelperFunction(String),
     WhyInScope(String),
+    SearchAboutResult(String),
     Error(String),
     Status(String),
     ProcessExited(String),
@@ -190,6 +191,15 @@ impl AgdaClient {
             None => format!("Cmd_why_in_scope_toplevel \"{}\"", escaped),
         };
         self.send_iotcm(&cmd).await
+    }
+
+    pub async fn search_about(&mut self, query: &str) -> Result<()> {
+        let escaped = query.replace('"', "\\\"");
+        self.send_iotcm(&format!(
+            "Cmd_search_about_toplevel Simplified \"{}\"",
+            escaped
+        ))
+        .await
     }
 }
 
@@ -380,6 +390,40 @@ fn parse_agda_json(val: &Value) -> Option<AgdaEvent> {
                         .unwrap_or("No scope info.")
                         .to_string();
                     Some(AgdaEvent::WhyInScope(msg))
+                }
+                "SearchAbout" => {
+                    let body = info
+                        .get("message")
+                        .or_else(|| info.get("content"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                        .unwrap_or_else(|| {
+                            let name = info.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                            let results = info
+                                .get("results")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter_map(|item| {
+                                            let n = item.get("name")?.as_str()?;
+                                            let t = item
+                                                .get("term")
+                                                .or_else(|| item.get("type"))
+                                                .and_then(|v| v.as_str())
+                                                .unwrap_or("");
+                                            Some(format!("  {} : {}", n, t))
+                                        })
+                                        .collect::<Vec<_>>()
+                                        .join("\n")
+                                })
+                                .unwrap_or_default();
+                            if results.is_empty() {
+                                format!("No definitions found about '{}'.", name)
+                            } else {
+                                format!("Definitions about {}:\n{}", name, results)
+                            }
+                        });
+                    Some(AgdaEvent::SearchAboutResult(body))
                 }
                 "Error" => {
                     let msg = info

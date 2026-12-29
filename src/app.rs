@@ -2,6 +2,7 @@ use crate::agda::AgdaEvent;
 use crate::buffer::{BufferManager, BufferState};
 use crate::config::{EditorAction, KeyBindings};
 use crate::outline::{build_outline_picker, OutlinePicker};
+use crate::search::SearchAboutState;
 use crate::switcher::{build_file_switcher, FileSwitcher};
 use crate::sketchpad::PenSketchpad;
 use crate::unicode::UnicodeInput;
@@ -78,6 +79,7 @@ pub struct App {
     pub switcher: Option<FileSwitcher>,
     pub show_help: bool,
     pub show_about: bool,
+    pub search_about: Option<SearchAboutState>,
     pub all_goals_summary: String,
     pub goal_display: String,
     pub goal_display_gui: String,
@@ -108,6 +110,7 @@ impl App {
             switcher: None,
             show_help: false,
             show_about: false,
+            search_about: None,
             all_goals_summary: String::new(),
             goal_display: "Press Load (default Ctrl+L) to typecheck & load goals.".into(),
             goal_display_gui: "Press Load (default Ctrl+L) to typecheck & load goals.".into(),
@@ -376,6 +379,13 @@ impl App {
             AgdaEvent::WhyInScope(msg) => {
                 self.scratch_display = format!("Why In Scope:\n{}", msg);
             }
+            AgdaEvent::SearchAboutResult(text) => {
+                if let Some(ref mut modal) = self.search_about {
+                    modal.set_results(text);
+                } else {
+                    self.scratch_display = text;
+                }
+            }
             AgdaEvent::Error(err) => {
                 self.scratch_display = format!("Error:\n{}", err);
             }
@@ -445,6 +455,14 @@ impl App {
                     return Ok(Some(AppEffect::WhyInScope { name, goal_id }));
                 }
                 self.status_msg = "Place cursor on a symbol before querying scope.".into();
+            }
+            EditorAction::SearchAbout => {
+                let seed = self
+                    .buffers
+                    .active()
+                    .identifier_at_cursor()
+                    .unwrap_or_default();
+                self.search_about = Some(SearchAboutState::new(seed));
             }
             EditorAction::ToggleComment => self.buffers.active_mut().toggle_comment(),
             EditorAction::GotoDefinition => {
