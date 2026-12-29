@@ -1,0 +1,50 @@
+.TH AGDA-HOTT-RELAY 1 "December 2026" "agda-hott-studio 0.1.0" "User Commands"
+.SH NAME
+agda-hott-relay \- stateless WebSocket room-relay server for Agda HoTT Studio collaborative math blackboarding
+.SH SYNOPSIS
+.B agda-hott-relay
+[\fIBIND_ADDR\fR]
+.SH DESCRIPTION
+.B agda-hott-relay
+is a lightweight, stateless WebSocket room-relay server for
+.BR agda-hott-studio (1).
+It allows multiple theorem-proving clients behind home, campus, or corporate NAT firewalls to collaborate on Cubical Agda modules and share live Pen Scratchpad blackboard ink by making outbound WebSocket connections to named rooms.
+.PP
+Clients connect to \fBws://\fIHOST\fB:\fIPORT\fB/room/\fINAME\fR (or \fBwss://\fR when terminated behind a TLS reverse proxy such as Caddy, Nginx, or Cloudflare Tunnel). All conflict resolution (\fByrs\fR sequence CRDT deltas) and vector stroke rendering are handled peer-to-peer on the clients; the relay simply broadcasts frames between sockets subscribed to the same room name and garbage-collects empty rooms automatically when the last peer disconnects.
+.SH ARGUMENTS
+.TP
+.I BIND_ADDR
+Optional IP address and TCP port to listen on (for example \fB0.0.0.0:9420\fR or \fB127.0.0.1:9420\fR). Overrides \fBRELAY_BIND\fR. Defaults to \fB0.0.0.0:9420\fR.
+.SH ENVIRONMENT
+.TP
+.B RELAY_BIND
+Default socket address to bind when \fIBIND_ADDR\fR is not passed on the command line (default: \fB0.0.0.0:9420\fR).
+.SH SYSTEMD SERVICE
+On Fedora, RHEL, and Debian-based systems installed via the official RPM or DEB package, a hardened systemd unit is provided at \fI/usr/lib/systemd/system/agda-hott-relay.service\fR (or \fI/lib/systemd/system/agda-hott-relay.service\fR):
+.PP
+.RS 4
+.nf
+sudo systemctl enable \-\-now agda-hott-relay
+.fi
+.RE
+.PP
+Once running, collaborators can join room \fBu1-photon\fR from any machine via:
+.PP
+.RS 4
+.nf
+agda-hott-studio \-\-gui \-\-relay wss://example.com \-\-room u1-photon U1Photon.agda
+.fi
+.RE
+.SH FILES
+.TP
+.I /usr/lib/systemd/system/agda-hott-relay.service
+Systemd service unit file (RPM).
+.TP
+.I /lib/systemd/system/agda-hott-relay.service
+Systemd service unit file (DEB).
+.SH AUTHORS
+Written by the Agda HoTT Studio contributors.
+.SH SEE ALSO
+.BR agda-hott-studio (1),
+.BR agda-hott-tutorial (7),
+.BR agda (1)
