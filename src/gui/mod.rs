@@ -179,6 +179,19 @@ impl AgdaGuiApp {
         }
     }
 
+    fn move_cursor_and_inspect(&mut self, target_char: usize) {
+        let buf = self.app.buffers.active_mut();
+        buf.cursor_char = target_char.min(buf.rope.len_chars());
+        self.pending_cursor = Some(buf.cursor_char);
+        if let Some(goal_id) = buf.goals.update_cursor(buf.cursor_char) {
+            let _ = self.rt.block_on(self.agda.goal_type_and_context(goal_id));
+        } else if buf.goals.active_goal_id.is_none() && !self.app.all_goals_summary.is_empty() {
+            self.app.active_square = None;
+            self.app.goal_display = self.app.all_goals_summary.clone();
+            self.app.goal_display_gui = self.app.all_goals_summary.clone();
+        }
+    }
+
     fn drain_agda_events(&mut self) {
         while let Ok(ev) = self.rx.try_recv() {
             if let Some(follow_up) = self.app.handle_agda_event(ev) {
@@ -446,10 +459,32 @@ impl eframe::App for AgdaGuiApp {
                     .fill(fill);
                     if ui
                         .add(badge)
-                        .on_hover_text("Click to inspect connection status & copy invite command")
+                        .on_hover_text("Click to inspect connection status, follow peers, or copy invite")
                         .clicked()
                     {
                         self.app.show_collab = !self.app.show_collab;
+                    }
+
+                    if let Some(followed_id) = self.app.following_peer {
+                        if let Some(peer) = session.peers.get(&followed_id) {
+                            let stop_btn = egui::Button::new(
+                                egui::RichText::new(format!(" 🐾🦔 Following {} ×", peer.name))
+                                    .color(egui::Color32::BLACK)
+                                    .strong(),
+                            )
+                            .fill(egui::Color32::from_rgb(
+                                peer.color[0],
+                                peer.color[1],
+                                peer.color[2],
+                            ));
+                            if ui
+                                .add(stop_btn)
+                                .on_hover_text("Click to stop following collaborator")
+                                .clicked()
+                            {
+                                self.app.following_peer = None;
+                            }
+                        }
                     }
                 }
             });
@@ -566,6 +601,7 @@ impl eframe::App for AgdaGuiApp {
                     let char_idx: usize = cursor_range.primary.index.into();
                     let buf = self.app.buffers.active_mut();
                     if buf.cursor_char != char_idx {
+                        self.app.following_peer = None;
                         buf.cursor_char = char_idx.min(buf.rope.len_chars());
                         if let Some(ref session) = self.app.collab {
                             session.broadcast_cursor(buf.cursor_char, buf.goals.active_goal_id);
@@ -581,11 +617,86 @@ impl eframe::App for AgdaGuiApp {
                         }
                     }
                 }
+
+                // Render colored remote peer cursor carets & floating name/goal badges
+                if let Some(ref session) = self.app.collab {
+                    let painter = ui.painter_at(output.response.rect);
+                    let total_chars = self.editor_text.chars().count();
+                    let galley_origin = output.galley_pos;
+
+                    for peer in session.peers.values() {
+                        let clamped = peer.cursor_char.min(total_chars);
+                        let caret_rect = monospace_caret_rect(
+                            galley_origin,
+                            &self.editor_text,
+                            clamped,
+                            font_size,
+                            &ctx,
+                        );
+
+                        let peer_col =
+                            egui::Color32::from_rgb(peer.color[0], peer.color[1], peer.color[2]);
+
+                        painter.line_segment(
+                            [caret_rect.left_top(), caret_rect.left_bottom()],
+                            egui::Stroke::new(2.0, peer_col),
+                        );
+
+                        let tag = match peer.active_goal {
+                            Some(g) => format!("{} ?{}", peer.name, g),
+                            None => peer.name.clone(),
+                        };
+                        let label_galley = painter.layout_no_wrap(
+                            tag,
+                            egui::FontId::monospace(10.5),
+                            egui::Color32::BLACK,
+                        );
+                        let badge_pos = egui::Pos2::new(
+                            caret_rect.left(),
+                            (caret_rect.top() - 14.0).max(output.response.rect.top()),
+                        );
+                        let badge_rect = egui::Rect::from_min_size(
+                            badge_pos,
+                            label_galley.size() + egui::vec2(6.0, 2.0),
+                        );
+                        painter.rect_filled(badge_rect, 3.0, peer_col);
+                        painter.galley(
+                            badge_pos + egui::vec2(3.0, 1.0),
+                            label_galley,
+                            egui::Color32::BLACK,
+                        );
+                    }
+                }
             });
         });
 
         // Delegate all GUI modals & popups to `gui::modals`
         let outcome = modals::render_modals(&ctx, &mut self.app, &self.gpu_info);
+        if let Some(sym) = outcome.insert_unicode {
+            self.insert_unicode_resolved(&sym);
+        }
+        if let Some(query) = outcome.submit_search_about {
+            let _ = self.rt.block_on(self.agda.search_about(&query));
+        }
+        if let Some(offset) = outcome.jump_to_char {
+            self.move_cursor_and_inspect(offset);
+        }
+        if let Some(path) = outcome.switch_to_path {
+            self.switch_to(path);
+        }
+        if let Some((kind, expr)) = outcome.submit_prompt {
+            let active_goal = self.app.buffers.active().goals.active_goal_id;
+            match kind {
+                PromptKind::Normalize => {
+                    let _ = self.rt.block_on(self.agda.normalize(&expr, active_goal));
+                }
+                PromptKind::InferType => {
+                    let _ = self.rt.block_on(self.agda.infer_type(&expr, active_goal));
+                }
+            }
+        }
+
+        // Native OS multi-monitor viewport when Pen Scratchpad is popped out
         if self.app.sketchpad.open && self.app.sketchpad.popped_out {
             let mut popout_inserted = None;
             let mut close_requested = false;
@@ -615,40 +726,20 @@ impl eframe::App for AgdaGuiApp {
                 self.insert_unicode_resolved(&text);
             }
         }
-        if let Some(sym) = outcome.insert_unicode {
-            self.insert_unicode_resolved(&sym);
-        }
-        if let Some(query) = outcome.submit_search_about {
-            let _ = self.rt.block_on(self.agda.search_about(&query));
-        }
-        if let Some(offset) = outcome.jump_to_char {
-            let buf = self.app.buffers.active_mut();
-            buf.cursor_char = offset.min(buf.rope.len_chars());
-            self.pending_cursor = Some(buf.cursor_char);
-        }
-        if let Some(path) = outcome.switch_to_path {
-            self.switch_to(path);
-        }
-        if let Some((kind, expr)) = outcome.submit_prompt {
-            let active_goal = self.app.buffers.active().goals.active_goal_id;
-            match kind {
-                PromptKind::Normalize => {
-                    let _ = self.rt.block_on(self.agda.normalize(&expr, active_goal));
-                }
-                PromptKind::InferType => {
-                    let _ = self.rt.block_on(self.agda.infer_type(&expr, active_goal));
-                }
-            }
-        }
 
-        // 2. Drain inbound CRDT updates AFTER local frame edits are committed to `yrs::Doc`
-        if self.app.poll_collab() {
+        // Drain inbound CRDT updates AFTER local frame edits are committed
+        let (text_changed, follow_cursor) = self.app.poll_collab();
+        if text_changed {
             self.sync_from_rope();
             self.last_remote_edit = Some(std::time::Instant::now());
             ctx.request_repaint();
         }
+        if let Some(target_char) = follow_cursor {
+            self.move_cursor_and_inspect(target_char);
+            ctx.request_repaint();
+        }
 
-        // 3. Debounced Agda reload 600ms after peer pauses typing
+        // Debounced Agda reload 600ms after peer pauses typing
         if let Some(t) = self.last_remote_edit {
             if t.elapsed() >= std::time::Duration::from_millis(600) {
                 self.last_remote_edit = None;
@@ -807,4 +898,24 @@ fn draw_cubical_square_gui(
         mono_small,
         right_col,
     );
+}
+
+fn monospace_caret_rect(
+    galley_pos: egui::Pos2,
+    text: &str,
+    char_offset: usize,
+    font_size: f32,
+    ctx: &egui::Context,
+) -> egui::Rect {
+    let font_id = egui::FontId::monospace(font_size);
+    let char_w = ctx.fonts_mut(|f| f.glyph_width(&font_id, ' '));
+    let row_h = ctx.fonts_mut(|f| f.row_height(&font_id));
+
+    let prefix: String = text.chars().take(char_offset).collect();
+    let line = prefix.matches('\n').count();
+    let col = prefix.rsplit('\n').next().map_or(0, |s| s.chars().count());
+
+    let x = galley_pos.x + (col as f32) * char_w;
+    let y = galley_pos.y + (line as f32) * row_h;
+    egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(2.0, row_h))
 }

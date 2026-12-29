@@ -137,7 +137,13 @@ async fn run_tui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
     loop {
         terminal.draw(|f| ui::draw_ui(f, &mut app))?;
 
-        if app.poll_collab() {
+        let (text_changed, follow_cursor) = app.poll_collab();
+        if let Some(target_char) = follow_cursor {
+            let buf = app.buffers.active_mut();
+            buf.cursor_char = target_char.min(buf.rope.len_chars());
+            buf.sync_preferred_col();
+        }
+        if text_changed {
             app.buffers.active_mut().save()?;
             agda.load().await?;
         }

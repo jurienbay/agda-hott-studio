@@ -81,6 +81,7 @@ pub struct App {
     pub show_help: bool,
     pub show_about: bool,
     pub show_collab: bool,
+    pub following_peer: Option<u64>,
     pub search_about: Option<SearchAboutState>,
     pub all_goals_summary: String,
     pub goal_display: String,
@@ -114,6 +115,7 @@ impl App {
             show_help: false,
             show_about: false,
             show_collab: false,
+            following_peer: None,
             search_about: None,
             all_goals_summary: String::new(),
             goal_display: "Press Load (default Ctrl+L) to typecheck & load goals.".into(),
@@ -276,15 +278,17 @@ impl App {
     }
 
     /// Drains inbound CRDT & blackboard messages sequentially on the UI thread.
-    /// Returns `true` when the active `.agda` buffer text was updated remotely.
-    pub fn poll_collab(&mut self) -> bool {
+    /// Returns `(text_changed, follow_cursor_target)`.
+    pub fn poll_collab(&mut self) -> (bool, Option<usize>) {
         let Some(ref mut session) = self.collab else {
-            return false;
+            return (false, None);
         };
 
         session.maybe_seed_initial();
 
         let mut text_changed = false;
+        let mut follow_target = None;
+
         while let Ok(msg) = session.rx.try_recv() {
             match msg {
                 CollabMsg::Hello {
@@ -343,6 +347,9 @@ impl App {
                         peer.cursor_char = char_offset;
                         peer.active_goal = active_goal;
                     }
+                    if self.following_peer == Some(peer_id) {
+                        follow_target = Some(char_offset);
+                    }
                 }
                 CollabMsg::LiveInk { peer_id, points } if peer_id != session.peer_id => {
                     if let Some(peer) = session.peers.get_mut(&peer_id) {
@@ -367,12 +374,13 @@ impl App {
                 }
                 CollabMsg::Disconnected(reason) => {
                     session.connected = false;
+                    self.following_peer = None;
                     self.status_msg = format!("⚠ Collab disconnected: {}", reason);
                 }
                 _ => {}
             }
         }
-        text_changed
+        (text_changed, follow_target)
     }
 
     pub fn handle_agda_event(&mut self, ev: AgdaEvent) -> Option<AgdaFollowUp> {

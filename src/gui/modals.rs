@@ -224,11 +224,12 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiM
         }
     }
 
-    // 6. Collaborative Blackboard Status & Invite Window (Toolbar Room Pill)
+    // 6. Collaborative Blackboard Status, Invite & Follow Peer Window
     if app.show_collab {
         if let Some(ref session) = app.collab {
             let mut open = true;
             let mut copy_invite = None;
+            let mut toggle_follow: Option<(u64, usize, String)> = None;
 
             egui::Window::new("🌐 Collaborative Blackboard Status")
                 .open(&mut open)
@@ -274,19 +275,40 @@ pub fn render_modals(ctx: &egui::Context, app: &mut App, gpu_info: &str) -> GuiM
                     ui.separator();
                     ui.strong(format!("Connected Peers ({}):", session.peers.len() + 1));
                     ui.label(format!("• {} (you)", session.peer_name));
-                    for (pid, peer) in &session.peers {
+                    for (&pid, peer) in &session.peers {
                         let col = Color32::from_rgb(peer.color[0], peer.color[1], peer.color[2]);
                         let goal_info = match peer.active_goal {
                             Some(g) => format!("working in ?{}", g),
                             None => format!("char {}", peer.cursor_char),
                         };
-                        ui.colored_label(
-                            col,
-                            format!("• {} ({:04x}) — {}", peer.name, pid & 0xFFFF, goal_info),
-                        );
+                        let is_following = app.following_peer == Some(pid);
+                        ui.horizontal(|ui| {
+                            ui.colored_label(
+                                col,
+                                format!("• {} ({:04x}) — {}", peer.name, pid & 0xFFFF, goal_info),
+                            );
+                            let btn_label = if is_following {
+                                "🐾🦔 Following"
+                            } else {
+                                "🦆 Follow"
+                            };
+                            if ui.selectable_label(is_following, btn_label).clicked() {
+                                toggle_follow = Some((pid, peer.cursor_char, peer.name.clone()));
+                            }
+                        });
                     }
                 });
 
+            if let Some((pid, cursor_offset, name)) = toggle_follow {
+                if app.following_peer == Some(pid) {
+                    app.following_peer = None;
+                    app.status_msg = format!("Stopped following {}", name);
+                } else {
+                    app.following_peer = Some(pid);
+                    outcome.jump_to_char = Some(cursor_offset);
+                    app.status_msg = format!("🐾🦔 Following {}'s cursor & goal", name);
+                }
+            }
             if let Some(cmd) = copy_invite {
                 if let Some(ref mut cb) = app.clipboard {
                     let _ = cb.set_text(cmd);
