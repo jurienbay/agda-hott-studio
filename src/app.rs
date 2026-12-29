@@ -11,6 +11,7 @@ use crate::theme::ThemePalette;
 use crate::unicode::UnicodeInput;
 use anyhow::Result;
 use arboard::Clipboard;
+use std::ops::Range;
 use std::path::PathBuf;
 
 pub enum AgdaFollowUp {
@@ -69,6 +70,83 @@ pub enum AppEffect {
     AutoProof { goal_id: usize, hints: String },
     Refine { goal_id: usize, expr: String },
     CaseSplit { goal_id: usize, var: String },
+}
+
+#[derive(Debug, Clone)]
+pub struct AgdaErrorSpan {
+    pub line: usize,      // 1-based line number
+    pub col_start: usize, // 1-based start column
+    pub line_end: usize,  // 1-based end line number
+    pub col_end: usize,   // 1-based end column (exclusive)
+    pub summary: String,
+}
+
+/// Parses Agda error locations in either `File.agda:12,5-19`, `File.lagda.md:12,5-19`,
+/// or bare `12,5-19` / `12,5-14,8` formats from `--interaction-json`.
+pub fn parse_agda_error_spans(raw_err: &str) -> Vec<AgdaErrorSpan> {
+    let mut out: Vec<AgdaErrorSpan> = Vec::new();
+    let lines: Vec<&str> = raw_err.lines().collect();
+
+    for (idx, line) in lines.iter().enumerate() {
+        let trimmed = line.trim();
+        let after_file = if let Some((_, rest)) = trimmed.split_once(".agda:") {
+            rest
+        } else if let Some((_, rest)) = trimmed.split_once(".lagda:") {
+            rest
+        } else if let Some((_, rest)) = trimmed.split_once(".lagda.md:") {
+            rest
+        } else {
+            continue;
+        };
+
+        // Strip trailing `: error: [NotInScope]` or `:`
+        let loc_part = after_file.split(':').next().unwrap_or("").trim();
+
+        // Agda 2.7+ uses `19.16-21`, older Agda uses `19,16-21`
+        let sep = if loc_part.contains('.') { '.' } else { ',' };
+        let Some((l1_str, rest)) = loc_part.split_once(sep) else {
+            continue;
+        };
+        let Ok(line_start) = l1_str.trim().parse::<usize>() else {
+            continue;
+        };
+
+        let (col_start, line_end, col_end) = if let Some((c1_str, right_str)) = rest.split_once('-') {
+            let Ok(c1) = c1_str.trim().parse::<usize>() else {
+                continue;
+            };
+            if let Some((l2_str, c2_str)) = right_str.split_once(sep) {
+                let l2 = l2_str.trim().parse::<usize>().unwrap_or(line_start);
+                let c2 = c2_str.trim().parse::<usize>().unwrap_or(c1 + 1);
+                (c1, l2, c2)
+            } else {
+                let c2 = right_str.trim().parse::<usize>().unwrap_or(c1 + 1);
+                (c1, line_start, c2)
+            }
+        } else {
+            let c1 = rest.trim().parse::<usize>().unwrap_or(1);
+            (c1, line_start, c1 + 1)
+        };
+
+        if out.iter().any(|e| e.line == line_start && e.col_start == col_start) {
+            continue;
+        }
+
+        let summary = lines
+            .get(idx + 1)
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| format!("Error at Ln {}, Col {}", line_start, col_start));
+
+        out.push(AgdaErrorSpan {
+            line: line_start,
+            col_start,
+            line_end,
+            col_end,
+            summary,
+        });
+    }
+    out
 }
 
 pub fn compute_agda_newline_indent(line_before_cursor: &str, full_line: &str) -> String {
@@ -133,6 +211,7 @@ pub struct App {
     pub goal_display: String,
     pub goal_display_gui: String,
     pub scratch_display: String,
+    pub error_spans: Vec<AgdaErrorSpan>,
     pub status_msg: String,
     pub quit_armed: bool,
     pub last_helper_sig: Option<String>,
@@ -171,6 +250,7 @@ impl App {
             goal_display_gui: "Press Load (default Ctrl+L) to typecheck & load goals.".into(),
             scratch_display:
                 "Press F1 for keybinding cheat-sheet | Shift+F1 for About & License".into(),
+            error_spans: Vec::new(),
             status_msg,
             quit_armed: false,
             last_helper_sig: None,
@@ -178,6 +258,33 @@ impl App {
             active_square: None,
             collab: None,
         })
+    }
+
+    pub fn error_char_ranges(&self) -> Vec<Range<usize>> {
+        let rope = &self.buffers.active().rope;
+        let total_lines = rope.len_lines();
+        let total_chars = rope.len_chars();
+        let mut ranges = Vec::new();
+
+        for sp in &self.error_spans {
+            if sp.line == 0 || sp.line > total_lines {
+                continue;
+            }
+            let l_start = sp.line - 1;
+            let l_end = sp
+                .line_end
+                .saturating_sub(1)
+                .min(total_lines.saturating_sub(1));
+            let start_char =
+                (rope.line_to_char(l_start) + sp.col_start.saturating_sub(1)).min(total_chars);
+            let end_char = (rope.line_to_char(l_end) + sp.col_end.saturating_sub(1))
+                .max(start_char + 1)
+                .min(total_chars);
+            if start_char < end_char {
+                ranges.push(start_char..end_char);
+            }
+        }
+        ranges
     }
 
     pub fn cycle_theme(&mut self) {
@@ -545,6 +652,7 @@ impl App {
                     || self.scratch_display == "Typechecking..."
                 {
                     self.scratch_display = "No errors ✓".into();
+                    self.error_spans.clear();
                 }
                 if self.buffers.active().goals.active_goal_id.is_none() {
                     self.goal_display = self.all_goals_summary.clone();
@@ -586,6 +694,7 @@ impl App {
                 if self.narrator.auto_narrate {
                     self.narrator.speak(&spoken);
                 }
+                self.error_spans = parse_agda_error_spans(&err);
                 self.scratch_display = format!("Error:\n{}", err);
             }
             AgdaEvent::Status(st) => {
@@ -648,6 +757,7 @@ impl App {
                 self.buffers.active_mut().save()?;
                 self.status_msg = "Typechecking...".into();
                 self.scratch_display = "Typechecking...".into();
+                self.error_spans.clear();
                 return Ok(Some(AppEffect::Load));
             }
             EditorAction::Abort => {

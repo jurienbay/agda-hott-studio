@@ -1,7 +1,8 @@
 use crate::buffer::BufferState;
 use crate::theme::ThemePalette;
-use eframe::egui::{text::LayoutJob, Color32, FontId, TextFormat};
+use eframe::egui::{text::LayoutJob, Color32, FontId, Stroke, TextFormat};
 use ratatui::style::Color as RColor;
+use std::ops::Range;
 
 fn map_ratatui_color(c: RColor, theme: &ThemePalette) -> Color32 {
     match c {
@@ -20,12 +21,13 @@ fn map_ratatui_color(c: RColor, theme: &ThemePalette) -> Color32 {
     }
 }
 
-/// Builds an `egui::text::LayoutJob` from the buffer's semantic highlights and `{! !}` goals.
+/// Builds an `egui::text::LayoutJob` from semantic highlights, `{! !}` goals, and error underlines.
 pub fn build_highlighted_job(
     text: &str,
     buf: &BufferState,
     font_size: f32,
     theme: &ThemePalette,
+    error_ranges: &[Range<usize>],
 ) -> LayoutJob {
     let mut job = LayoutJob::default();
     let char_len = text.chars().count();
@@ -34,7 +36,9 @@ pub fn build_highlighted_job(
     }
 
     let default_fg = theme.text_primary.egui();
-    let mut cell_styles: Vec<(Color32, Color32)> = vec![(default_fg, Color32::TRANSPARENT); char_len];
+    // `(fg, bg, has_error_underline)`
+    let mut cell_styles: Vec<(Color32, Color32, bool)> =
+        vec![(default_fg, Color32::TRANSPARENT, false); char_len];
 
     // 1. Apply Agda semantic highlighting spans mapped through active theme
     for hl in &buf.highlighter.spans {
@@ -53,8 +57,9 @@ pub fn build_highlighted_job(
             .bg
             .map(|c| map_ratatui_color(c, theme))
             .unwrap_or(Color32::TRANSPARENT);
-        for pair in &mut cell_styles[s..e] {
-            *pair = (fg, bg);
+        for cell in &mut cell_styles[s..e] {
+            cell.0 = fg;
+            cell.1 = bg;
         }
     }
 
@@ -71,13 +76,24 @@ pub fn build_highlighted_job(
         } else {
             (theme.hole_fg.egui(), theme.hole_bg.egui())
         };
-        for pair in &mut cell_styles[s..e] {
-            *pair = (fg, bg);
+        for cell in &mut cell_styles[s..e] {
+            cell.0 = fg;
+            cell.1 = bg;
         }
     }
 
-    // 3. Merge consecutive characters with identical `(fg, bg)` into `LayoutSection`s
+    // 3. Overlay compiler error underlines
+    for err in error_ranges {
+        let s = err.start.min(char_len);
+        let e = err.end.min(char_len);
+        for cell in &mut cell_styles[s..e] {
+            cell.2 = true;
+        }
+    }
+
+    // 4. Merge consecutive characters with identical `(fg, bg, underline)`
     let font_id = FontId::monospace(font_size);
+    let err_stroke = Stroke::new(1.5, theme.error.egui());
     let mut char_indices = text.char_indices();
     let Some((_, first_ch)) = char_indices.next() else {
         return job;
@@ -97,6 +113,7 @@ pub fn build_highlighted_job(
                     font_id: font_id.clone(),
                     color: cur_style.0,
                     background: cur_style.1,
+                    underline: if cur_style.2 { err_stroke } else { Stroke::NONE },
                     ..Default::default()
                 },
             );
@@ -114,6 +131,7 @@ pub fn build_highlighted_job(
                 font_id,
                 color: cur_style.0,
                 background: cur_style.1,
+                underline: if cur_style.2 { err_stroke } else { Stroke::NONE },
                 ..Default::default()
             },
         );

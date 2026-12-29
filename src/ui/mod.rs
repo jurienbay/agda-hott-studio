@@ -132,7 +132,29 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
         );
     }
 
-    // Bottom-Right: Normalizer / Type Inference / Errors
+    // Bottom-Right: Normalizer / Type Inference / Errors + Clickable Error Jump Badge
+    let (scratch_title, scratch_border) = if let Some(first) = app.error_spans.first() {
+        (
+            Line::from(vec![
+                Span::raw(" Normalizer / Type Inference / Errors "),
+                Span::styled(
+                    format!(" [⚠ Click to Jump Ln {}, Col {}] ", first.line, first.col_start),
+                    Style::default()
+                        .fg(theme.bg_base.ratatui())
+                        .bg(theme.error.ratatui())
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(" "),
+            ]),
+            Style::default().fg(theme.error.ratatui()),
+        )
+    } else {
+        (
+            Line::from(" Normalizer / Type Inference / Errors "),
+            Style::default().fg(theme.border.ratatui()),
+        )
+    };
+
     f.render_widget(
         Paragraph::new(app.scratch_display.as_str())
             .style(
@@ -142,9 +164,9 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
             )
             .block(
                 Block::default()
-                    .title(" Normalizer / Type Inference / Errors ")
+                    .title(scratch_title)
                     .borders(Borders::ALL)
-                    .border_style(Style::default().fg(theme.border.ratatui())),
+                    .border_style(scratch_border),
             )
             .wrap(Wrap { trim: false }),
         right[1],
@@ -489,6 +511,20 @@ fn style_line_window(
             inactive_goal
         };
         styles[s..e].fill(g_style);
+    }
+
+    // 3b. Compiler error underlines
+    let err_style = Style::default()
+        .fg(theme.error.ratatui())
+        .add_modifier(Modifier::UNDERLINED | Modifier::BOLD);
+    for err in app.error_char_ranges() {
+        if err.end > line_start && err.start < line_end {
+            let s = err.start.saturating_sub(line_start);
+            let e = (err.end - line_start).min(len);
+            for st in &mut styles[s..e] {
+                *st = st.patch(err_style);
+            }
+        }
     }
 
     // 4. Expand tabs and slice to horizontal viewport window without panicking

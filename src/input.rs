@@ -10,6 +10,7 @@ use std::path::PathBuf;
 pub async fn switch_agda_target(agda: &mut AgdaClient, app: &mut App, path: PathBuf) -> Result<()> {
     agda.set_file(&path)?;
     app.all_goals_summary.clear();
+    app.error_spans.clear();
     app.goal_display = format!("Loading {}...", path.display());
     app.status_msg = format!("Switched to {} — typechecking...", path.display());
     agda.load().await?;
@@ -211,6 +212,26 @@ pub async fn handle_mouse_event(
                 let max_scroll = goal_lines.saturating_sub(track_h as usize);
                 app.goal_scroll =
                     scrollbar_track_position(mouse.row, 1, track_h, max_scroll) as u16;
+                return Ok(());
+            }
+
+            // 3b. Click on Bottom-Right Errors pane to jump directly to the error location
+            if is_click
+                && mouse.column >= editor_right_edge
+                && mouse.row >= goal_pane_h
+                && mouse.row < main_h
+            {
+                if let Some(range) = app.error_char_ranges().first().cloned() {
+                    let first_span = app.error_spans.first().cloned();
+                    let buf = app.buffers.active_mut();
+                    buf.selection_anchor = None;
+                    buf.cursor_char = range.start.min(buf.rope.len_chars());
+                    buf.sync_preferred_col();
+                    if let Some(sp) = first_span {
+                        app.status_msg = format!("Jumped to error at Ln {}, Col {}", sp.line, sp.col_start);
+                    }
+                    sync_goal_under_cursor(app, agda).await?;
+                }
                 return Ok(());
             }
 

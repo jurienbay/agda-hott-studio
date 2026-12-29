@@ -233,6 +233,7 @@ impl AgdaGuiApp {
         if let Ok(opened) = self.app.buffers.open_or_switch(path) {
             let _ = self.agda.set_file(&opened);
             self.app.all_goals_summary.clear();
+            self.app.error_spans.clear();
             let loading = format!("Loading {}...", opened.display());
             self.app.goal_display = loading.clone();
             self.app.goal_display_gui = loading;
@@ -334,6 +335,7 @@ impl AgdaGuiApp {
                 AppEffect::SwitchFile(path) => {
                     let _ = self.agda.set_file(&path);
                     self.app.all_goals_summary.clear();
+                    self.app.error_spans.clear();
                     let loading = format!("Loading {}...", path.display());
                     self.app.goal_display = loading.clone();
                     self.app.goal_display_gui = loading;
@@ -386,7 +388,8 @@ impl eframe::App for AgdaGuiApp {
             let enter_pressed = ctx.input_mut(|i| {
                 let pressed = i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
                 if pressed {
-                    i.events.retain(|ev| !matches!(ev, egui::Event::Text(s) if s == "\n" || s == "\r"));
+                    i.events
+                        .retain(|ev| !matches!(ev, egui::Event::Text(s) if s == "\n" || s == "\r"));
                 }
                 pressed
             });
@@ -581,14 +584,40 @@ impl eframe::App for AgdaGuiApp {
                     });
 
                 ui.separator();
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.heading("Normalizer / Type Inference / Errors");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("Clear").clicked() {
                             self.app.scratch_display.clear();
+                            self.app.error_spans.clear();
                         }
                     });
                 });
+
+                if !self.app.error_spans.is_empty() {
+                    let mut jump_target: Option<usize> = None;
+                    let ranges = self.app.error_char_ranges();
+                    ui.horizontal_wrapped(|ui| {
+                        for (idx, sp) in self.app.error_spans.iter().enumerate() {
+                            let label = format!("⚠ Jump to Ln {}, Col {}", sp.line, sp.col_start);
+                            let btn = egui::Button::new(
+                                egui::RichText::new(label)
+                                    .color(theme.bg_base.egui())
+                                    .strong(),
+                            )
+                            .fill(theme.error.egui());
+                            if ui.add(btn).on_hover_text(&sp.summary).clicked() {
+                                if let Some(r) = ranges.get(idx) {
+                                    jump_target = Some(r.start);
+                                }
+                            }
+                        }
+                    });
+                    if let Some(target_char) = jump_target {
+                        self.move_cursor_and_inspect(target_char);
+                    }
+                }
+
                 egui::ScrollArea::vertical()
                     .id_salt("scratch_scroll")
                     .show(ui, |ui| {
@@ -602,11 +631,13 @@ impl eframe::App for AgdaGuiApp {
 
         // Central Syntax-Highlighted Code Editor Pane (consumes local edits FIRST)
         egui::CentralPanel::default().show(ui, |ui| {
+            let error_ranges = self.app.error_char_ranges();
             let base_job = syntax::build_highlighted_job(
                 &self.editor_text,
                 self.app.buffers.active(),
                 font_size,
                 &theme,
+                &error_ranges,
             );
 
             if self.app.sketchpad.open && !self.app.sketchpad.popped_out {
