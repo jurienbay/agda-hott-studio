@@ -287,7 +287,21 @@ impl App {
             match ev {
                 RemoteCollabEvent::TextUpdated(new_text) => {
                     let buf = self.buffers.active_mut();
-                    if buf.rope.to_string() != new_text {
+                    let old_text = buf.rope.to_string();
+                    if old_text != new_text {
+                        let old_chars: Vec<char> = old_text.chars().collect();
+                        let new_chars: Vec<char> = new_text.chars().collect();
+                        let mut prefix = 0usize;
+                        while prefix < old_chars.len()
+                            && prefix < new_chars.len()
+                            && old_chars[prefix] == new_chars[prefix]
+                        {
+                            prefix += 1;
+                        }
+                        if prefix <= buf.cursor_char {
+                            let delta = new_chars.len() as isize - old_chars.len() as isize;
+                            buf.cursor_char = (buf.cursor_char as isize + delta).max(0) as usize;
+                        }
                         buf.rope = ropey::Rope::from_str(&new_text);
                         buf.cursor_char = buf.cursor_char.min(buf.rope.len_chars());
                         buf.dirty = true;

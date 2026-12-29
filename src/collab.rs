@@ -304,7 +304,8 @@ impl CollabSession {
         })
     }
 
-    /// Broadcasts a local buffer edit into the `yrs` CRDT document.
+    /// Broadcasts only the minimal UTF-16 diff into the `yrs` CRDT document so concurrent
+    /// edits on the same line merge cleanly without duplicating text.
     pub fn broadcast_local_text(&self, new_text: &str) {
         let update_bytes = {
             let d = self.doc.lock().unwrap();
@@ -316,12 +317,48 @@ impl CollabSession {
             if current == new_text {
                 return;
             }
-            let mut txn = d.transact_mut();
-            let old_utf16_len = text_ref.len(&txn);
-            if old_utf16_len > 0 {
-                text_ref.remove_range(&mut txn, 0, old_utf16_len);
+
+            // Compute minimal diff in UTF-16 code units (what `yrs::Text` indices use)
+            let old_u16: Vec<u16> = current.encode_utf16().collect();
+            let new_u16: Vec<u16> = new_text.encode_utf16().collect();
+
+            let mut prefix = 0usize;
+            while prefix < old_u16.len()
+                && prefix < new_u16.len()
+                && old_u16[prefix] == new_u16[prefix]
+            {
+                prefix += 1;
             }
-            text_ref.insert(&mut txn, 0, new_text);
+
+            let mut old_end = old_u16.len();
+            let mut new_end = new_u16.len();
+            while old_end > prefix
+                && new_end > prefix
+                && old_u16[old_end - 1] == new_u16[new_end - 1]
+            {
+                old_end -= 1;
+                new_end -= 1;
+            }
+
+            // Avoid splitting a UTF-16 surrogate pair
+            if prefix > 0 && (0xD800..=0xDBFF).contains(&old_u16[prefix - 1]) {
+                prefix -= 1;
+            }
+            if old_end < old_u16.len() && (0xDC00..=0xDFFF).contains(&old_u16[old_end]) {
+                old_end += 1;
+                new_end += 1;
+            }
+
+            let del_len = (old_end - prefix) as u32;
+            let inserted = String::from_utf16_lossy(&new_u16[prefix..new_end]);
+
+            let mut txn = d.transact_mut();
+            if del_len > 0 {
+                text_ref.remove_range(&mut txn, prefix as u32, del_len);
+            }
+            if !inserted.is_empty() {
+                text_ref.insert(&mut txn, prefix as u32, &inserted);
+            }
             txn.encode_update_v1()
         };
 
