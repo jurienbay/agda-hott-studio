@@ -59,7 +59,7 @@ pub fn verbalize_goal(
         None => parts.push("Goal.".into()),
     }
 
-    parts.push(format!("Prove: {}.", verbalize_math_expr(goal_type)));
+    parts.push(format!("Prove {}.", verbalize_structural_type(goal_type)));
 
     if let Some(sq) = square {
         let mut walls = Vec::new();
@@ -95,18 +95,18 @@ pub fn verbalize_goal(
             )),
             None => walls.push(format!("right lid at {} equals 1 is open", sq.axis_x)),
         }
-        parts.push(format!("Cubical square boundaries: {}.", walls.join("; ")));
+        parts.push(format!("Cubical boundaries: {}.", walls.join("; ")));
     }
 
     let visible_ctx: Vec<String> = context
         .iter()
         .filter(|line| !line.contains("not in scope"))
         .take(4)
-        .map(|line| verbalize_math_expr(line))
+        .map(|line| verbalize_context_entry(line))
         .collect();
 
     if !visible_ctx.is_empty() {
-        parts.push(format!("In context: {}.", visible_ctx.join("; ")));
+        parts.push(format!("Context: {}.", visible_ctx.join("; ")));
     }
 
     parts.join(" ")
@@ -119,7 +119,7 @@ pub fn verbalize_error(raw_err: &str) -> String {
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with("when checking"))
         .take(3)
-        .map(verbalize_math_expr)
+        .map(verbalize_structural_type)
         .collect();
 
     if summary_lines.is_empty() {
@@ -129,12 +129,127 @@ pub fn verbalize_error(raw_err: &str) -> String {
     }
 }
 
-/// Translates HoTT, Greek, and Cubical Agda notation into natural mathematical phrasing.
+fn verbalize_context_entry(line: &str) -> String {
+    if let Some((lhs, rhs)) = split_top_level_op(line, ":") {
+        format!(
+            "{} of type {}",
+            verbalize_math_expr(lhs),
+            verbalize_structural_type(rhs)
+        )
+    } else {
+        verbalize_math_expr(line)
+    }
+}
+
+/// Parses top-level HoTT & Cubical type formers into natural mathematical English.
+pub fn verbalize_structural_type(raw: &str) -> String {
+    let clean = strip_module_prefixes(raw);
+    let trimmed = strip_outer_parens(clean.trim());
+
+    // 1. Dependent function arrow `(x : A) → B` or `∀ x → B` or `A → B`
+    if let Some((domain, codomain)) = split_top_level_arrow(trimmed) {
+        let dom_clean = strip_outer_parens(domain.trim());
+        if let Some((binder, ty)) = split_top_level_op(dom_clean, ":") {
+            return format!(
+                "given {} of type {}, {}",
+                verbalize_math_expr(binder),
+                verbalize_structural_type(ty),
+                verbalize_structural_type(codomain)
+            );
+        }
+        return format!(
+            "from {} to {}",
+            verbalize_structural_type(domain),
+            verbalize_structural_type(codomain)
+        );
+    }
+
+    // 2. Dependent sum `Σ[ x ∈ A ] B`
+    if let Some(rest) = trimmed.strip_prefix("Σ[") {
+        if let Some(close_idx) = rest.find(']') {
+            let inside = rest[..close_idx].trim();
+            let body = rest[close_idx + 1..].trim();
+            if let Some((var, ty)) = split_top_level_op(inside, "∈").or_else(|| split_top_level_op(inside, ":")) {
+                return format!(
+                    "a pair of {} in {} such that {}",
+                    verbalize_math_expr(var),
+                    verbalize_structural_type(ty),
+                    verbalize_structural_type(body)
+                );
+            }
+        }
+    }
+
+    // 3. Path equality `lhs ≡ rhs`
+    if let Some((lhs, rhs)) = split_top_level_op(trimmed, "≡") {
+        return format!(
+            "an identification between {} and {}",
+            verbalize_math_expr(lhs),
+            verbalize_math_expr(rhs)
+        );
+    }
+
+    // 4. Equivalence `A ≃ B`
+    if let Some((lhs, rhs)) = split_top_level_op(trimmed, "≃") {
+        return format!(
+            "an equivalence between {} and {}",
+            verbalize_structural_type(lhs),
+            verbalize_structural_type(rhs)
+        );
+    }
+
+    // 5. Dependent path `PathP family lhs rhs`
+    let args = split_top_level_app(trimmed);
+    if args.len() == 4 && args[0] == "PathP" {
+        let family = strip_outer_parens(args[1]);
+        let family_spoken = if let Some(lam_body) = strip_lambda_prefix(family) {
+            verbalize_structural_type(lam_body)
+        } else {
+            verbalize_structural_type(family)
+        };
+        return format!(
+            "a dependent path in {} from {} to {}",
+            family_spoken,
+            verbalize_math_expr(args[2]),
+            verbalize_math_expr(args[3])
+        );
+    }
+
+    // 6. Non-dependent `Path A lhs rhs`
+    if args.len() == 4 && args[0] == "Path" {
+        return format!(
+            "a path in {} from {} to {}",
+            verbalize_structural_type(args[1]),
+            verbalize_math_expr(args[2]),
+            verbalize_math_expr(args[3])
+        );
+    }
+
+    verbalize_math_expr(trimmed)
+}
+
+/// Translates HoTT expressions and splits camelCase / kebab-case lemma identifiers.
 pub fn verbalize_math_expr(expr: &str) -> String {
-    let stripped = expr
-        .replace("Agda.Primitive.", "")
-        .replace("Cubical.Foundations.Prelude.", "")
-        .replace("Cubical.Core.Everything.", "");
+    let stripped = strip_module_prefixes(expr);
+
+    // Split camelCase / kebab-case identifiers before symbol expansion
+    let mut tokenized = String::with_capacity(stripped.len() * 2);
+    let mut word_buf = String::new();
+
+    for ch in stripped.chars() {
+        if ch.is_alphanumeric() || ch == '-' || ch == '_' || ch == '\'' || ch == '⁻' {
+            word_buf.push(ch);
+        } else {
+            if !word_buf.is_empty() {
+                tokenized.push_str(&humanize_identifier(&word_buf));
+                word_buf.clear();
+            }
+            tokenized.push(ch);
+        }
+    }
+    if !word_buf.is_empty() {
+        tokenized.push_str(&humanize_identifier(&word_buf));
+    }
 
     let replacements = [
         // Cubical & HoTT Combinators
@@ -143,9 +258,6 @@ pub fn verbalize_math_expr(expr: &str) -> String {
         ("comp", " composition "),
         ("transp", " transport "),
         ("refl", " reflexivity "),
-        ("isContr", " is contractible "),
-        ("isProp", " is a proposition "),
-        ("isSet", " is a set "),
         // Quantifiers, Binders & Arrows
         ("∀", " for all "),
         ("∃", " there exists "),
@@ -215,9 +327,7 @@ pub fn verbalize_math_expr(expr: &str) -> String {
         ("Ψ", " capital psi "),
         ("ω", " omega "),
         ("Ω", " capital omega "),
-        // Interval Endpoints, Subscripts & Superscripts
-        ("i0", " zero "),
-        ("i1", " one "),
+        // Subscripts & Superscripts
         ("₀", " sub 0 "),
         ("₁", " sub 1 "),
         ("₂", " sub 2 "),
@@ -230,7 +340,7 @@ pub fn verbalize_math_expr(expr: &str) -> String {
         ("⁻¹", " inverse "),
         ("²", " squared "),
         ("³", " cubed "),
-        // Punctuation & Grouping -> Natural Speech Pauses
+        // Grouping -> natural speech pauses
         (":", " of type "),
         ("=", " equals "),
         (";", ", "),
@@ -242,10 +352,185 @@ pub fn verbalize_math_expr(expr: &str) -> String {
         ("]", " "),
     ];
 
-    let mut out = stripped;
+    let mut out = tokenized;
     for (pat, spoken) in replacements {
         out = out.replace(pat, spoken);
     }
 
     out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Splits `isContr→isProp`, `transportRefl`, and `cong-∙` into spoken mathematical words.
+fn humanize_identifier(ident: &str) -> String {
+    match ident {
+        "i0" => return "zero".into(),
+        "i1" => return "one".into(),
+        "PathP" => return "dependent path".into(),
+        "hcomp" => return "homogeneous composition".into(),
+        "refl" => return "reflexivity".into(),
+        _ => {}
+    }
+
+    let mut words = Vec::new();
+    let mut cur = String::new();
+
+    for ch in ident.chars() {
+        if ch == '-' || ch == '_' {
+            if !cur.is_empty() {
+                words.push(expand_lemma_word(&cur));
+                cur.clear();
+            }
+        } else if ch == '⁻' {
+            if !cur.is_empty() {
+                words.push(expand_lemma_word(&cur));
+                cur.clear();
+            }
+            words.push("inverse".into());
+        } else if ch.is_uppercase() && !cur.is_empty() && cur.chars().last().is_some_and(|p| p.is_lowercase()) {
+            words.push(expand_lemma_word(&cur));
+            cur.clear();
+            cur.push(ch);
+        } else {
+            cur.push(ch);
+        }
+    }
+    if !cur.is_empty() {
+        words.push(expand_lemma_word(&cur));
+    }
+
+    words.join(" ")
+}
+
+fn expand_lemma_word(word: &str) -> String {
+    match word.to_ascii_lowercase().as_str() {
+        "contr" => "contractible".into(),
+        "prop" => "proposition".into(),
+        "equiv" => "equivalence".into(),
+        "iso" => "isomorphism".into(),
+        "refl" => "reflexivity".into(),
+        "sym" => "symmetry".into(),
+        "trans" => "transitivity".into(),
+        "cong" => "congruence".into(),
+        "subst" => "substitution".into(),
+        "transport" | "transp" => "transport".into(),
+        "funext" => "function extensionality".into(),
+        "ua" => "univalence".into(),
+        "hcomp" => "homogeneous composition".into(),
+        "comp" => "composition".into(),
+        "hfill" => "homogeneous filler".into(),
+        "elim" => "eliminator".into(),
+        "rec" => "recursor".into(),
+        "ind" => "induction".into(),
+        "assoc" => "associativity".into(),
+        "comm" => "commutativity".into(),
+        "idl" => "left identity".into(),
+        "idr" => "right identity".into(),
+        "invl" => "left inverse".into(),
+        "invr" => "right inverse".into(),
+        _ => word.to_string(),
+    }
+}
+
+fn strip_module_prefixes(s: &str) -> String {
+    s.replace("Agda.Primitive.", "")
+        .replace("Cubical.Foundations.Prelude.", "")
+        .replace("Cubical.Foundations.Equiv.", "")
+        .replace("Cubical.Foundations.Isomorphism.", "")
+        .replace("Cubical.Foundations.Univalence.", "")
+        .replace("Cubical.Foundations.HLevels.", "")
+        .replace("Cubical.Core.Everything.", "")
+}
+
+fn strip_outer_parens(mut s: &str) -> &str {
+    loop {
+        let trimmed = s.trim();
+        if !(trimmed.starts_with('(') && trimmed.ends_with(')')) {
+            return trimmed;
+        }
+        let mut depth = 0i32;
+        let mut wraps_entire = true;
+        for (idx, ch) in trimmed.char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 && idx + ch.len_utf8() < trimmed.len() {
+                        wraps_entire = false;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if wraps_entire && depth == 0 {
+            s = &trimmed[1..trimmed.len() - 1];
+        } else {
+            return trimmed;
+        }
+    }
+}
+
+fn strip_lambda_prefix(s: &str) -> Option<&str> {
+    let trimmed = s.trim();
+    if !(trimmed.starts_with('λ') || trimmed.starts_with('\\')) {
+        return None;
+    }
+    split_top_level_arrow(trimmed).map(|(_, body)| body.trim())
+}
+
+fn split_top_level_arrow(s: &str) -> Option<(&str, &str)> {
+    split_top_level_op(s, "→").or_else(|| split_top_level_op(s, "->"))
+}
+
+fn split_top_level_op<'a>(s: &'a str, op: &str) -> Option<(&'a str, &'a str)> {
+    let mut depth = 0i32;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '(' | '{' | '[' => depth += 1,
+            ')' | '}' | ']' => depth = (depth - 1).max(0),
+            _ if depth == 0 && s[idx..].starts_with(op) => {
+                let before = &s[..idx];
+                let after = &s[idx + op.len()..];
+                if !before.trim().is_empty() && !after.trim().is_empty() {
+                    return Some((before, after));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn split_top_level_app(s: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = None;
+
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '(' | '{' | '[' => {
+                if start.is_none() {
+                    start = Some(idx);
+                }
+                depth += 1;
+            }
+            ')' | '}' | ']' => {
+                depth = (depth - 1).max(0);
+            }
+            c if c.is_whitespace() && depth == 0 => {
+                if let Some(st) = start.take() {
+                    parts.push(&s[st..idx]);
+                }
+            }
+            _ => {
+                if start.is_none() {
+                    start = Some(idx);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        parts.push(&s[st..]);
+    }
+    parts
 }
