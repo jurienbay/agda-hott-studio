@@ -6,8 +6,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::broadcast;
 use tokio_tungstenite::accept_hdr_async;
 use tokio_tungstenite::tungstenite::{
-    Message,
     handshake::server::{Request, Response},
+    Message,
 };
 
 type RoomMap = Arc<Mutex<HashMap<String, broadcast::Sender<String>>>>;
@@ -55,7 +55,7 @@ async fn handle_client(stream: TcpStream, rooms: RoomMap) -> Result<()> {
     .await?;
 
     let (tx, mut rx) = {
-        let mut map = rooms.lock().unwrap();
+        let mut map = rooms.lock().unwrap_or_else(|e| e.into_inner());
         let sender = map
             .entry(room_name.clone())
             .or_insert_with(|| broadcast::channel::<String>(256).0)
@@ -66,22 +66,35 @@ async fn handle_client(stream: TcpStream, rooms: RoomMap) -> Result<()> {
 
     let (mut sink, mut source) = ws_stream.split();
 
-    let send_task = tokio::spawn(async move {
-        while let Ok(msg) = rx.recv().await {
-            if sink.send(Message::Text(msg.into())).await.is_err() {
-                break;
+    loop {
+        tokio::select! {
+            incoming = source.next() => {
+                match incoming {
+                    Some(Ok(Message::Text(raw))) => {
+                        let _ = tx.send(raw.to_string());
+                    }
+                    Some(Ok(_)) => {}
+                    _ => break,
+                }
+            }
+            outbound = rx.recv() => {
+                match outbound {
+                    Ok(msg) => {
+                        if sink.send(Message::Text(msg.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
             }
         }
-    });
-
-    while let Some(Ok(Message::Text(raw))) = source.next().await {
-        let _ = tx.send(raw.to_string());
     }
 
-    send_task.abort();
+    drop(rx);
 
     // Garbage-collect room entry once all peers have left
-    let mut map = rooms.lock().unwrap();
+    let mut map = rooms.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(sender) = map.get(&room_name)
         && sender.receiver_count() == 0
     {
