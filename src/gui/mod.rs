@@ -408,7 +408,12 @@ impl eframe::App for AgdaGuiApp {
             && !self.modal_open()
             && let Some(action) = ctx.input_mut(|i| self.app.keys.consume_egui(i))
         {
-            self.execute_action(&ctx, action);
+            match action {
+                EditorAction::Copy | EditorAction::Cut | EditorAction::Paste => {
+                    // Let `egui::TextEdit` handle native OS Copy/Cut/Paste events directly
+                }
+                other => self.execute_action(&ctx, other),
+            }
         }
 
         let theme = self.app.theme;

@@ -196,6 +196,7 @@ pub struct App {
     pub keys: KeyBindings,
     pub theme: ThemePalette,
     pub clipboard: Option<Clipboard>,
+    pub internal_clipboard: String,
     pub goal_scroll: u16,
     pub unicode: UnicodeInput,
     pub prompt: Option<CommandPrompt>,
@@ -234,6 +235,7 @@ impl App {
             keys,
             theme,
             clipboard: Clipboard::new().ok(),
+            internal_clipboard: String::new(),
             goal_scroll: 0,
             unicode: UnicodeInput::new(),
             prompt: None,
@@ -347,14 +349,19 @@ impl App {
             .selected_text()
             .unwrap_or_else(|| buf.rope.line(buf.cursor_line_col().0).to_string());
 
+        let count = text.chars().count();
+        self.internal_clipboard = text.clone();
+        self.buffers.active_mut().selection_anchor = None;
+
         if let Some(ref mut cb) = self.clipboard {
-            match cb.set_text(text.clone()) {
-                Ok(()) => {
-                    self.buffers.active_mut().selection_anchor = None;
-                    self.status_msg = format!("Copied {} chars ✓", text.chars().count());
+            match cb.set_text(text) {
+                Ok(()) => self.status_msg = format!("Copied {} chars ✓", count),
+                Err(e) => {
+                    self.status_msg = format!("Copied {} chars (local buffer; OS clipboard: {})", count, e);
                 }
-                Err(e) => self.status_msg = format!("Clipboard copy error: {}", e),
             }
+        } else {
+            self.status_msg = format!("Copied {} chars (local buffer) ✓", count);
         }
     }
 
@@ -363,23 +370,31 @@ impl App {
             self.status_msg = "Select text with Shift+Arrows before cutting.".into();
             return;
         };
+        let count = text.chars().count();
+        self.internal_clipboard = text.clone();
         if let Some(ref mut cb) = self.clipboard {
-            if let Err(e) = cb.set_text(text.clone()) {
-                self.status_msg = format!("Clipboard cut error: {}", e);
-                return;
-            }
+            let _ = cb.set_text(text);
         }
         self.buffers.active_mut().delete_backward();
-        self.status_msg = format!("Cut {} chars ✓", text.chars().count());
+        self.status_msg = format!("Cut {} chars ✓", count);
     }
 
     pub fn paste_clipboard(&mut self) {
-        if let Some(Ok(txt)) = self.clipboard.as_mut().map(|cb| cb.get_text()) {
-            let normalized = txt.replace("\r\n", "\n");
-            let count = normalized.chars().count();
-            self.buffers.active_mut().insert_text(&normalized);
-            self.status_msg = format!("Pasted {} chars ✓", count);
-        }
+        let text = self
+            .clipboard
+            .as_mut()
+            .and_then(|cb| cb.get_text().ok())
+            .filter(|s| !s.is_empty())
+            .or_else(|| (!self.internal_clipboard.is_empty()).then(|| self.internal_clipboard.clone()));
+
+        let Some(txt) = text else {
+            self.status_msg = "Clipboard is empty.".into();
+            return;
+        };
+        let normalized = txt.replace("\r\n", "\n");
+        let count = normalized.chars().count();
+        self.buffers.active_mut().insert_text(&normalized);
+        self.status_msg = format!("Pasted {} chars ✓", count);
     }
 
     pub fn insert_newline_with_indent(&mut self) {

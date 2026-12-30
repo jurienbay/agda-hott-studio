@@ -25,7 +25,10 @@ use anyhow::Result;
 use app::{AgdaFollowUp, App};
 use collab::CollabSession;
 use crossterm::{
-    event::{DisableMouseCapture, EnableMouseCapture, Event, EventStream},
+    event::{
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+        Event, EventStream,
+    },
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -132,7 +135,12 @@ async fn run_tui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
 
     enable_raw_mode()?;
     let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
+    execute!(
+        stdout,
+        EnterAlternateScreen,
+        EnableMouseCapture,
+        EnableBracketedPaste
+    )?;
     let mut terminal = Terminal::new(CrosstermBackend::new(stdout))?;
     let mut events = EventStream::new();
 
@@ -162,6 +170,18 @@ async fn run_tui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
                     Event::Key(key) => {
                         if input::handle_key_event(key, &mut app, &mut agda).await? {
                             break;
+                        }
+                    }
+                    Event::Paste(pasted) => {
+                        let normalized = pasted.replace("\r\n", "\n");
+                        let count = normalized.chars().count();
+                        if let Some(ref mut prompt) = app.prompt {
+                            prompt.input.push_str(&normalized);
+                        } else if let Some(ref mut search) = app.search_about {
+                            search.query.push_str(&normalized);
+                        } else {
+                            app.buffers.active_mut().insert_text(&normalized);
+                            app.status_msg = format!("Pasted {} chars ✓", count);
                         }
                     }
                     Event::Mouse(mouse) => {
@@ -203,6 +223,11 @@ async fn run_tui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
     }
 
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        DisableMouseCapture,
+        DisableBracketedPaste
+    )?;
     Ok(())
 }
