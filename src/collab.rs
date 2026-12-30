@@ -11,6 +11,8 @@ use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact, Update};
 
+use crate::CollabMode;
+
 const BUFFER_KEY: &str = "agda_buffer";
 const SEED_GRACE_PERIOD: Duration = Duration::from_millis(200);
 
@@ -81,6 +83,25 @@ pub struct CollabSession {
 }
 
 impl CollabSession {
+    /// Initializes a `CollabSession` from CLI `CollabMode`, falling back to `default_relay` when needed.
+    pub async fn from_mode(
+        mode: CollabMode,
+        default_relay: &str,
+        initial_text: &str,
+    ) -> Result<Option<Self>> {
+        match mode {
+            CollabMode::None => Ok(None),
+            CollabMode::Host(addr) => Self::host(&addr, initial_text).await.map(Some),
+            CollabMode::Join(url) => Self::join(&url, initial_text).await.map(Some),
+            CollabMode::Room { relay_url, room } => {
+                let effective_relay = relay_url.unwrap_or_else(|| default_relay.to_string());
+                Self::join_room(&effective_relay, &room, initial_text)
+                    .await
+                    .map(Some)
+            }
+        }
+    }
+
     /// Starts an embedded WebSocket relay on `bind_addr` and seeds the authoritative CRDT text.
     pub async fn host(bind_addr: &str, initial_text: &str) -> Result<Self> {
         let listener = TcpListener::bind(bind_addr)

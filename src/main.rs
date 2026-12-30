@@ -116,17 +116,15 @@ fn main() -> Result<()> {
 async fn run_tui(file_path: PathBuf, collab_mode: CollabMode) -> Result<()> {
     let mut app = App::new(file_path.clone())?;
     let initial_text = app.buffers.active().rope.to_string();
-    app.collab = match collab_mode {
-        CollabMode::None => None,
-        CollabMode::Host(addr) => Some(CollabSession::host(&addr, &initial_text).await?),
-        CollabMode::Join(url) => Some(CollabSession::join(&url, &initial_text).await?),
-        CollabMode::Room { relay_url, room } => {
-            let effective_relay = relay_url.unwrap_or_else(|| app.keys.relay_url.clone());
-            Some(CollabSession::join_room(&effective_relay, &room, &initial_text).await?)
+    match CollabSession::from_mode(collab_mode, &app.keys.relay_url, &initial_text).await {
+        Ok(Some(session)) => {
+            app.status_msg = format!("🌐 {} | {}", session.endpoint_label, app.status_msg);
+            app.collab = Some(session);
         }
-    };
-    if let Some(ref session) = app.collab {
-        app.status_msg = format!("🌐 {} | {}", session.endpoint_label, app.status_msg);
+        Ok(None) => {}
+        Err(e) => {
+            app.status_msg = format!("⚠ Offline ({:#}) | {}", e, app.status_msg);
+        }
     }
 
     let (tx, mut rx) = mpsc::unbounded_channel::<AgdaEvent>();
