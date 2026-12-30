@@ -75,7 +75,7 @@ mesa-libGL = "*"
 speech-dispatcher = "*"
 
 [package.metadata.deb]
-maintainer = "Nobody nobody@example.com"
+maintainer = "Edward O'Callaghan nobody@jurienbay.xyz"
 depends = "$auto"
 section = "science"
 priority = "optional"
