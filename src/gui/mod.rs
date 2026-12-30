@@ -530,6 +530,9 @@ impl eframe::App for AgdaGuiApp {
                             }
                         }
                     }
+                } else {
+                    ui.separator();
+                    ui.weak("🧸 Offline (pass --room <name> to collaborate)");
                 }
             });
         });
