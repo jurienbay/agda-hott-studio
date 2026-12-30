@@ -11,6 +11,16 @@ is a lightweight, stateless WebSocket room-relay server for
 It allows multiple theorem-proving clients behind home, campus, or corporate NAT firewalls to collaborate on Cubical Agda modules and share live Pen Scratchpad blackboard ink by making outbound WebSocket connections to named rooms.
 .PP
 Clients connect to \fBws://\fIHOST\fB:\fIPORT\fB/room/\fINAME\fR (or \fBwss://\fR when terminated behind a TLS reverse proxy such as Caddy, Nginx, or Cloudflare Tunnel). All conflict resolution (\fByrs\fR sequence CRDT deltas) and vector stroke rendering are handled peer-to-peer on the clients; the relay simply broadcasts frames between sockets subscribed to the same room name and garbage-collects empty rooms automatically when the last peer disconnects.
+.SH HEALTH CHECK
+Plain HTTP \fBGET /health\fR requests (without a WebSocket \fBUpgrade\fR header) return \fB200 OK\fR with a JSON status payload (\fBContent-Type: application/json\fR) without logging a handshake error:
+.PP
+.RS 4
+.nf
+{"status":"ok","version":"0.1.0","uptime_secs":42,"active_rooms":1,"connected_peers":2}
+.fi
+.RE
+.PP
+This allows load balancers, container orchestrators, and systemd watchdogs to verify server readiness and inspect live room counts via \fBcurl \-s http://127.0.0.1:9420/health
 .SH ARGUMENTS
 .TP
 .I BIND_ADDR
