@@ -72,6 +72,7 @@ assets = [
 Agda = "*"
 libxkbcommon = "*"
 mesa-libGL = "*"
+speech-dispatcher = "*"
 
 [package.metadata.deb]
 maintainer = "Nobody nobody@example.com"
