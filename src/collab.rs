@@ -1,13 +1,18 @@
 use anyhow::{Context, Result};
 use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{hash_map::RandomState, HashMap};
+use std::hash::BuildHasher;
+use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc};
 use tokio_tungstenite::{accept_async, connect_async, tungstenite::Message};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{Doc, GetString, ReadTxn, StateVector, Text, Transact, Update};
+
+const BUFFER_KEY: &str = "agda_buffer";
+const SEED_GRACE_PERIOD: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum CollabMsg {
@@ -69,7 +74,7 @@ pub struct CollabSession {
     pub connected: bool,
     doc: Doc,
     seed_pending: Option<String>,
-    joined_at: std::time::Instant,
+    joined_at: Instant,
     out_tx: mpsc::UnboundedSender<CollabMsg>,
     pub rx: mpsc::UnboundedReceiver<CollabMsg>,
     pub peers: HashMap<u64, RemotePeer>,
@@ -179,30 +184,27 @@ impl CollabSession {
             connected: true,
             doc,
             seed_pending: seed_text.filter(|s| !s.is_empty()).map(str::to_owned),
-            joined_at: std::time::Instant::now(),
+            joined_at: Instant::now(),
             out_tx,
             rx: in_rx,
             peers: HashMap::new(),
         })
     }
 
-    /// Deterministically seeds initial text only if no peer synced within 200ms
+    /// Deterministically seeds initial text only if no peer synced within `SEED_GRACE_PERIOD`
     /// and this peer holds the lowest `peer_id` among connected peers.
     pub fn maybe_seed_initial(&mut self) {
-        if self.seed_pending.is_none()
-            || self.joined_at.elapsed() < std::time::Duration::from_millis(200)
-        {
+        if self.joined_at.elapsed() < SEED_GRACE_PERIOD {
             return;
         }
-        let seed = self.seed_pending.take().unwrap();
-        let i_am_leader = self
-            .peers
-            .keys()
-            .all(|&other_id| self.peer_id <= other_id);
-        if !i_am_leader {
+        let Some(seed) = self.seed_pending.take() else {
+            return;
+        };
+        if !self.peers.keys().all(|&other_id| self.peer_id <= other_id) {
             return;
         }
-        let text_ref = self.doc.get_or_insert_text("agda_buffer");
+
+        let text_ref = self.doc.get_or_insert_text(BUFFER_KEY);
         if text_ref.get_string(&self.doc.transact()).is_empty() {
             let update = {
                 let mut txn = self.doc.transact_mut();
@@ -220,10 +222,10 @@ impl CollabSession {
     pub fn apply_remote_update(&mut self, update_bytes: &[u8]) -> Option<String> {
         let upd = Update::decode_v1(update_bytes).ok()?;
         self.seed_pending = None;
-        let text_ref = self.doc.get_or_insert_text("agda_buffer");
+        let text_ref = self.doc.get_or_insert_text(BUFFER_KEY);
         {
             let mut txn = self.doc.transact_mut();
-            let _ = txn.apply_update(upd);
+            txn.apply_update(upd).ok()?;
         }
         Some(text_ref.get_string(&self.doc.transact()))
     }
@@ -248,39 +250,19 @@ impl CollabSession {
 
     /// Computes a minimal UTF-8 `char`-aligned diff against `self.doc` on the UI thread.
     pub fn broadcast_local_text(&self, new_text: &str) {
-        let text_ref = self.doc.get_or_insert_text("agda_buffer");
+        let text_ref = self.doc.get_or_insert_text(BUFFER_KEY);
         let current = text_ref.get_string(&self.doc.transact());
-        if current == new_text {
+        let Some((prefix_bytes, del_len, inserted)) = utf8_char_diff(&current, new_text) else {
             return;
-        }
-
-        let prefix_bytes: usize = current
-            .chars()
-            .zip(new_text.chars())
-            .take_while(|(a, b)| a == b)
-            .map(|(c, _)| c.len_utf8())
-            .sum();
-
-        let suffix_bytes: usize = current[prefix_bytes..]
-            .chars()
-            .rev()
-            .zip(new_text[prefix_bytes..].chars().rev())
-            .take_while(|(a, b)| a == b)
-            .map(|(c, _)| c.len_utf8())
-            .sum();
-
-        let old_mid_end = current.len() - suffix_bytes;
-        let new_mid_end = new_text.len() - suffix_bytes;
-        let del_len = (old_mid_end - prefix_bytes) as u32;
-        let inserted = &new_text[prefix_bytes..new_mid_end];
+        };
 
         let update = {
             let mut txn = self.doc.transact_mut();
             if del_len > 0 {
-                text_ref.remove_range(&mut txn, prefix_bytes as u32, del_len);
+                text_ref.remove_range(&mut txn, prefix_bytes, del_len);
             }
             if !inserted.is_empty() {
-                text_ref.insert(&mut txn, prefix_bytes as u32, inserted);
+                text_ref.insert(&mut txn, prefix_bytes, inserted);
             }
             txn.encode_update_v1()
         };
@@ -321,6 +303,37 @@ impl CollabSession {
     }
 }
 
+/// Computes `(byte_offset, deleted_byte_len, inserted_slice)` aligned to UTF-8 scalar boundaries.
+fn utf8_char_diff<'a>(old: &str, new: &'a str) -> Option<(u32, u32, &'a str)> {
+    if old == new {
+        return None;
+    }
+
+    let prefix_bytes: usize = old
+        .chars()
+        .zip(new.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+
+    let suffix_bytes: usize = old[prefix_bytes..]
+        .chars()
+        .rev()
+        .zip(new[prefix_bytes..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(c, _)| c.len_utf8())
+        .sum();
+
+    let old_mid_end = old.len() - suffix_bytes;
+    let new_mid_end = new.len() - suffix_bytes;
+
+    let offset_u32 = u32::try_from(prefix_bytes).ok()?;
+    let del_len_u32 = u32::try_from(old_mid_end - prefix_bytes).ok()?;
+    let inserted = &new[prefix_bytes..new_mid_end];
+
+    Some((offset_u32, del_len_u32, inserted))
+}
+
 async fn handle_relay_client(
     stream: TcpStream,
     bcast_tx: broadcast::Sender<String>,
@@ -331,27 +344,34 @@ async fn handle_relay_client(
     };
     let (mut sink, mut source) = ws.split();
 
-    let send_task = tokio::spawn(async move {
-        while let Ok(msg) = bcast_rx.recv().await {
-            if sink.send(Message::Text(msg.into())).await.is_err() {
-                break;
+    loop {
+        tokio::select! {
+            incoming = source.next() => {
+                match incoming {
+                    Some(Ok(Message::Text(raw))) => {
+                        let _ = bcast_tx.send(raw.to_string());
+                    }
+                    Some(Ok(_)) => {}
+                    _ => break,
+                }
+            }
+            outbound = bcast_rx.recv() => {
+                match outbound {
+                    Ok(msg) => {
+                        if sink.send(Message::Text(msg.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
             }
         }
-    });
-
-    while let Some(Ok(Message::Text(raw))) = source.next().await {
-        let _ = bcast_tx.send(raw.to_string());
     }
-    send_task.abort();
 }
 
 fn generate_peer_id() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos() as u64)
-        .unwrap_or(1);
-    nanos ^ (std::process::id() as u64).rotate_left(17)
+    RandomState::new().hash_one(std::process::id())
 }
 
 fn palette_for_peer(peer_id: u64) -> [u8; 3] {
