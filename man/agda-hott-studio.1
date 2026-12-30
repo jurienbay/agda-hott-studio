@@ -13,7 +13,7 @@ agda-hott-studio \- Agda HoTT Studio: terminal and native GPU-accelerated intera
 .B agda-hott-studio
 (Loki \(em Agda HoTT Studio) is an interactive proof assistant frontend for Agda (\fBagda \-\-interaction\-json\fR) designed for Homotopy Type Theory (HoTT), Cubical Agda, and synthetic differential geometry. It provides both a lightweight terminal user interface (\fB\-\-tui\fR, default) built with Ratatui and a native \fBwgpu\fR-accelerated desktop graphical interface (\fB\-\-gui\fR) built with egui.
 .PP
-When inspecting 2-dimensional Cubical path squares or \fBhcomp\fR tubes with three or more boundary constraints, the \fBGoal & Cubical Boundaries\fR pane automatically renders a spatial 2D plaquette diagram labeling all four faces and highlighting any open lid.
+When inspecting 2-dimensional Cubical path squares or \fBhcomp\fR tubes with three or more boundary constraints, the \fBGoal & Cubical Boundaries\fR pane automatically renders a spatial 2D plaquette diagram labeling all four faces and highlighting any open lid. When Agda reports a type or scope error, offending spans are underlined directly in the editor and a clickable \fBJump to Ln, Col\fR banner appears in the bottom-right diagnostics pane.
 .PP
 If \fIFILE.agda\fR is omitted, it opens or creates \fISandbox.agda\fR in the current working directory pre-populated with \fB\-\-cubical \-\-guardedness\fR options.
 .SH OPTIONS
@@ -68,9 +68,9 @@ agda-hott-studio \-\-gui \-\-relay wss://example.com \-\-room u1-photon U1Photon
 .fi
 .RE
 .PP
-In \fB\-\-gui\fR mode, clicking the live room badge in the top toolbar opens the \fBCollaborative Blackboard Status\fR window showing connection health, active peers, and a one-click \fBCopy\fR button for the invite command.
+In \fB\-\-gui\fR mode, remote collaborators appear as color-coded carets tagged with their username and active goal number (for example \fBalice ?2\fR). Clicking the live room badge in the top toolbar opens the \fBCollaborative Blackboard Status\fR window showing connection health, active peers, a \fBFollow\fR toggle to track a peer's cursor and active hole automatically, and a one-click \fBCopy\fR button for the invite command.
 .SH DEFAULT KEYBINDINGS
-All keybindings and \fBfont_size\fR (default \fB15.0\fR, which also adjusts TUI pane density) are configurable in \fIagda-hott-studio.toml\fR and viewable inside the application by pressing \fBF1\fR.
+All keybindings, \fBfont_size\fR (default \fB15.0\fR, which also adjusts TUI pane density), and \fBtheme\fR presets (\fBcatppuccin-mocha\fR, \fBtokyo-night\fR, \fBgruvbox-dark\fR, \fBcatppuccin-latte\fR) are configurable in \fIagda-hott-studio.toml\fR and viewable inside the application by pressing \fBF1\fR.
 .SS Proof Tactics & Inspection
 .TP
 .B Ctrl+L
@@ -103,6 +103,9 @@ Open the interactive \fBSearchAbout\fR modal to search imported \fIagda-cubical\
 .B Alt+?
 Query why the symbol under the cursor is in scope.
 .TP
+.B Alt+R
+Read the active goal, 2D Cubical boundaries, context, or compiler error aloud using the native structural HoTT Math Narrator (or toggle \fBAuto\fR in the Goal pane header).
+.TP
 .B Ctrl+N / Ctrl+D
 Open interactive prompt to normalize an expression or infer its type (scoped to the active hole if inside one).
 .TP
@@ -111,11 +114,14 @@ Abort an active long-running Agda command.
 .SS Pen Digitizer Scratchpad & Handwriting Recognition
 .TP
 .B Alt+D
-Toggle the pressure-sensitive \fBPen Scratchpad\fR drawer (\fB\-\-gui\fR vector canvas or \fB\-\-tui\fR sub-cell Braille canvas). Supports continuous left-to-right multi-symbol handwriting (\fB∀ x → p ≡ q\fR), optional auto-insert after pen lift, diagram retention (\fBKeep Diagram\fR), real-time collaborative ink sharing, and online handwriting learning (\fBTeach as / Learn\fR).
+Toggle the pressure-sensitive \fBPen Scratchpad\fR drawer (\fB\-\-gui\fR vector canvas or \fB\-\-tui\fR sub-cell Braille canvas). Supports continuous left-to-right multi-symbol handwriting (\fB\(*f x \(-> p \(== q\fR), optional auto-insert after pen lift, diagram retention (\fBKeep Diagram\fR), independent OS window pop-out (\fBPop Out / Dock\fR) for pen tablet monitors, stroke \fBUndo / Redo\fR, zig-zag scribble-erase or right-drag erasing, real-time collaborative ink sharing, and online handwriting learning (\fBTeach as / Learn\fR).
 .SS Navigation, Buffers & Editing
 .TP
 .B F1 / Shift+F1
 Toggle the interactive keybinding reference overlay (\fBF1\fR) or the About, Renderer & License dialog (\fBShift+F1\fR).
+.TP
+.B Alt+T
+Cycle between built-in color theme presets (\fBcatppuccin-mocha\fR, \fBtokyo-night\fR, \fBgruvbox-dark\fR, \fBcatppuccin-latte\fR).
 .TP
 .B F12
 Go to definition of the symbol under the cursor (including into \fIagda-cubical\fR library modules).
@@ -139,7 +145,7 @@ Save active buffer / Close active overlay or quit application (prompts twice if 
 Undo / Redo buffer edits and reload Agda state.
 .TP
 .B Shift+Arrows / Ctrl+U / Ctrl+X / Ctrl+V
-Extend text selection, copy to system clipboard, cut selection, and paste from clipboard.
+Extend text selection, copy to system clipboard, cut selection, and paste from clipboard (terminal \fBCmd+V\fR bracketed paste is also supported in \fB\-\-tui\fR).
 .SH UNICODE INPUT
 Typing \fB\\\fR opens a searchable popup of HoTT, Cubical, and theoretical physics symbols (such as \fB\\to\fR \(-> \(->, \fB\\==\fR \(-> \(==, \fB\\flat\fR \(-> \u266D, \fB\\sharp\fR \(-> \u266F, \fB\\bigcirc\fR \(-> \u25EF, \fB\\partial\fR \(-> \(pd, \fB\\nabla\fR \(-> \(gr, \fB\\otimes\fR \(-> \(c*, \fB\\hbar\fR \(-> \u210F). Press \fBTab\fR, \fBEnter\fR, or \fBSpace\fR to commit the selected symbol, or \fBEsc\fR to insert the literal backslash sequence.
 .SH ENVIRONMENT
@@ -149,10 +155,10 @@ Default WebSocket relay URL used when \fB\-\-room\fR is passed without \fB\-\-re
 .SH FILES
 .TP
 .I ./agda-hott-studio.toml
-Per-project keybinding and \fBfont_size\fR configuration file (auto-generated on first launch if absent).
+Per-project keybinding, \fBtheme\fR, \fB[theme_colors]\fR, and \fBfont_size\fR configuration file (auto-generated on first launch if absent).
 .TP
 .I ~/.config/agda-hott-studio/config.toml
-User-wide fallback keybinding configuration file.
+User-wide fallback configuration file.
 .TP
 .I ~/.config/agda-hott-studio/pen-templates.toml
 Persistent user-trained handwriting templates learned by the \fB$P\fR point-cloud symbol recognizer.
@@ -160,5 +166,6 @@ Persistent user-trained handwriting templates learned by the \fB$P\fR point-clou
 Written by the Agda HoTT Studio contributors.
 .SH SEE ALSO
 .BR agda-hott-relay (1),
+.BR agda-hott-studio (5),
 .BR agda-hott-tutorial (7),
 .BR agda (1)

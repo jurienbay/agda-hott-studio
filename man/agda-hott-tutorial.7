@@ -28,7 +28,7 @@ open import Cubical.Foundations.Prelude
 .fi
 .RE
 .PP
-Press \fBCtrl+L\fR at any time to save the buffer and typecheck with Agda.
+Press \fBCtrl+L\fR at any time to save the buffer and typecheck with Agda. Pressing \fBEnter\fR after layout keywords (\fBwhere\fR, \fBlet\fR, \fBwith\fR, \fB=\fR, \fB\(->\fR, or \fB{\fR) automatically indents two spaces.
 .SH STEP 2: PATHS AS FUNCTIONS OUT OF THE INTERVAL
 In Cubical Agda, a path \fBp : x \(== y\fR is literally a function \fBp : I \(-> A\fR from the abstract interval \fBI\fR into \fBA\fR such that evaluating \fBp\fR at the left endpoint (\fBp i0\fR) reduces definitionally to \fBx\fR, and evaluating \fBp\fR at the right endpoint (\fBp i1\fR) reduces definitionally to \fBy\fR.
 .PP
@@ -109,9 +109,20 @@ T M = D \(-> M
 .RE
 .PP
 Notice how \fB\\Sigma\fR (\(*S), \fB\\in\fR (\(mo), and \fB\\forall\fR (\(*f) let you read and typecheck synthetic differential geometry statements almost verbatim from textbook notation.
+.SH STEP 6: HANDWRITING SCRATCHPAD, SPOKEN NARRATION & COLLABORATION
+.TP
+.B Pen Scratchpad & Multi-Monitor Tablet Mode (Alt+D)
+Press \fBAlt+D\fR to open the Pen Scratchpad and sketch multi-symbol HoTT expressions left-to-right (\fB\(*f x \(-> p \(== q\fR). In \fB\-\-gui\fR mode, click \fBPop Out\fR to move the canvas onto a secondary pen display or drawing tablet monitor while keeping your Agda buffer full-height. Scribble a quick zig-zag over a mistake (or right-drag) to erase strokes, and use \fBUndo / Redo\fR to step through stroke history.
+.TP
+.B Structural HoTT Math Narrator (Alt+R)
+Press \fBAlt+R\fR (or click \fBRead\fR in the Goal pane header) to hear dense dependent types, \fBPathP\fR endpoints, 2D Cubical square walls, and camelCase lemma names (such as \fBisContr\(->isProp\fR) translated into spoken mathematical English via your OS speech synthesizer.
+.TP
+.B Collaborative Blackboarding & Follow Mode
+When connected via \fB\-\-room\fR and \fB\-\-relay\fR, collaborators see each other's colored cursor carets tagged with their active hole (\fBalice ?2\fR) as well as live pen strokes. Open the room status window from the toolbar and click \fBFollow\fR next to a peer to track their cursor and active goal automatically.
 .SH AUTHORS
 Written by the Agda HoTT Studio contributors.
 .SH SEE ALSO
 .BR agda-hott-studio (1),
 .BR agda-hott-relay (1),
+.BR agda-hott-studio (5),
 .BR agda (1)

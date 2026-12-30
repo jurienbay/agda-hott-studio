@@ -1,0 +1,155 @@
+.TH AGDA-HOTT-STUDIO 5 "December 2026" "agda-hott-studio 0.1.0" "File Formats"
+.SH NAME
+agda-hott-studio.toml, pen-templates.toml \- configuration and custom handwriting template formats for Agda HoTT Studio
+.SH SYNOPSIS
+.I ./agda-hott-studio.toml
+.br
+.I ~/.config/agda-hott-studio/config.toml
+.br
+.I ~/.config/agda-hott-studio/pen-templates.toml
+.SH DESCRIPTION
+.BR agda-hott-studio (1)
+reads its settings, color theme, and keybindings from a TOML configuration file at startup. It checks \fI./agda-hott-studio.toml\fR in the current working directory first, falling back to \fI~/.config/agda-hott-studio/config.toml\fR. If neither exists, a commented default \fI./agda-hott-studio.toml\fR is generated automatically.
+.PP
+Custom gesture templates trained inside the Pen Scratchpad (\fBTeach as / Learn\fR) are persisted separately in \fI~/.config/agda-hott-studio/pen-templates.toml\fR so they remain available across projects.
+.SH TOP-LEVEL SETTINGS
+.TP
+.B font_size
+Floating-point font size in points for \fB\-\-gui\fR mode (default: \fB15.0\fR). In \fB\-\-tui\fR mode, values \fB<= 12.0\fR switch to a compact 4-column gutter and 68/32 pane split, while values \fB>= 18.0\fR widen the Goal pane to a 55/45 split.
+.TP
+.B relay_url
+Default WebSocket URL used by \fB\-\-room\fR when \fB\-\-relay\fR and \fBAGDA_HOTT_RELAY\fR are unset (default: \fB"ws://127.0.0.1:9420"\fR).
+.TP
+.B theme
+Active color theme preset name (default: \fB"catppuccin-mocha"\fR). Built-in presets are \fB"catppuccin-mocha"\fR, \fB"tokyo-night"\fR, \fB"gruvbox-dark"\fR, and \fB"catppuccin-latte"\fR. Pressing \fBAlt+T\fR cycles through presets live.
+.SH KEYBINDING FIELDS
+Shortcut strings combine modifiers (\fBCtrl\fR, \fBAlt\fR, \fBShift\fR) with a key name using \fB+\fR (for example \fB"Ctrl+l"\fR, \fB"Alt+Left"\fR, \fB"Shift+F1"\fR, \fB"Tab"\fR, \fB"Esc"\fR):
+.SS Application & Overlays
+.TP
+.B quit
+Close active modal/drawer or quit (default: \fB"Esc"\fR).
+.TP
+.B help
+Toggle keybinding cheat-sheet overlay (default: \fB"F1"\fR).
+.TP
+.B about
+Toggle About, Renderer & License modal (default: \fB"Shift+F1"\fR).
+.TP
+.B cycle_theme
+Cycle through built-in theme presets (default: \fB"Alt+t"\fR).
+.TP
+.B toggle_sketchpad
+Open or close the Pen Scratchpad (default: \fB"Alt+d"\fR).
+.SS Agda Proof Tactics & Inspection
+.TP
+.B load
+Save active buffer and typecheck with Agda (default: \fB"Ctrl+l"\fR).
+.TP
+.B abort
+Abort a running Agda command (default: \fB"Ctrl+g"\fR).
+.TP
+.B next_goal
+Jump to the next \fB{! !}\fR hole and inspect its goal and Cubical boundaries (default: \fB"Tab"\fR).
+.TP
+.B insert_hole
+Insert a new \fB{!  !}\fR hole at the cursor (default: \fB"Ctrl+b"\fR).
+.TP
+.B refine
+Refine or give the term inside the active hole (default: \fB"Ctrl+r"\fR).
+.TP
+.B auto_proof
+Run Agsy automated proof search on the active hole (default: \fB"Ctrl+a"\fR).
+.TP
+.B case_split
+Case-split on the variable inside \fB{! var !}\fR (default: \fB"Ctrl+c"\fR).
+.TP
+.B helper_function
+Synthesize a helper signature from a call inside a hole (default: \fB"Ctrl+e"\fR).
+.TP
+.B insert_helper
+Insert the last generated helper stub above the current lemma (default: \fB"Alt+v"\fR).
+.TP
+.B narrate_goal
+Read the active goal, Cubical boundaries, or error aloud (default: \fB"Alt+r"\fR).
+.TP
+.B search_about
+Open the \fBSearchAbout\fR library lemma search modal (default: \fB"Alt+s"\fR).
+.TP
+.B why_in_scope
+Query why the identifier under the cursor is in scope (default: \fB"Alt+?"\fR).
+.TP
+.B goto_definition
+Jump to the definition of the identifier under the cursor (default: \fB"F12"\fR).
+.TP
+.B prompt_normalize
+Prompt to normalize an expression (default: \fB"Ctrl+n"\fR).
+.TP
+.B prompt_infer_type
+Prompt to infer the type of an expression (default: \fB"Ctrl+d"\fR).
+.TP
+.B scroll_goal_up / scroll_goal_down
+Scroll the Goal & Cubical Boundaries pane in \fB\-\-tui\fR mode (defaults: \fB"Alt+Up"\fR, \fB"Alt+Down"\fR).
+.SS Buffers & Editing
+.TP
+.B save
+Save the active buffer to disk (default: \fB"Ctrl+s"\fR).
+.TP
+.B open_switcher
+Open the fuzzy module switcher/creator (default: \fB"Ctrl+p"\fR).
+.TP
+.B open_outline
+Open the fuzzy declaration outline jumper (default: \fB"Ctrl+o"\fR).
+.TP
+.B close_buffer
+Save and close the active buffer tab (default: \fB"Ctrl+w"\fR).
+.TP
+.B prev_buffer / next_buffer
+Switch to previous or next open buffer tab (defaults: \fB"Alt+Left"\fR, \fB"Alt+Right"\fR).
+.TP
+.B undo / redo
+Undo or redo edits and reload Agda (defaults: \fB"Ctrl+z"\fR, \fB"Ctrl+y"\fR).
+.TP
+.B toggle_comment
+Toggle \fB\-\-\fR line comments on the current line or selection (default: \fB"Ctrl+/"\fR).
+.TP
+.B delete_line
+Delete the current line (default: \fB"Ctrl+k"\fR).
+.TP
+.B copy / cut / paste
+Clipboard operations (defaults: \fB"Ctrl+u"\fR, \fB"Ctrl+x"\fR, \fB"Ctrl+v"\fR).
+.SH THEME OVERRIDES ([theme_colors])
+Any token in the active \fBtheme\fR preset can be overridden under \fB[theme_colors]\fR using 6-digit \fB#RRGGBB\fR hex strings:
+.TP
+.B Surfaces & Chrome
+\fBbg_base\fR, \fBbg_surface\fR, \fBborder\fR, \fBtext_primary\fR, \fBtext_muted\fR
+.TP
+.B Agda Syntax Tokens
+\fBkeyword\fR, \fBtype_ctor\fR, \fBfunction\fR, \fBconstructor\fR, \fBoperator\fR, \fBcomment\fR, \fBhole_bg\fR, \fBhole_fg\fR
+.TP
+.B Accents, Diagnostics & Ink
+\fBaccent_primary\fR, \fBaccent_secondary\fR, \fBsuccess\fR, \fBwarning\fR, \fBerror\fR, \fBink_local\fR, \fBink_active\fR
+.SH EXAMPLE CONFIGURATION
+.PP
+.RS 4
+.nf
+font_size = 16.0
+relay_url = "wss://example.com"
+theme = "tokyo-night"
+load = "Ctrl+l"
+narrate_goal = "Alt+r"
+cycle_theme = "Alt+t"
+
+[theme_colors]
+keyword = "#bb9af7"
+hole_bg = "#203a2e"
+ink_local = "#7dcfff"
+.fi
+.RE
+.SH PEN TEMPLATES (pen-templates.toml)
+\fI~/.config/agda-hott-studio/pen-templates.toml\fR stores an array of \fB[[templates]]\fR tables containing \fBsymbol\fR (the Unicode glyph to insert), \fBname\fR (display description), and \fBpoints\fR (normalized \fB[x, y, stroke_id]\fR point clouds resampled for the \fB$P\fR multi-stroke recognizer).
+.SH AUTHORS
+Written by the Agda HoTT Studio contributors.
+.SH SEE ALSO
+.BR agda-hott-studio (1),
+.BR agda-hott-relay (1),
+.BR agda-hott-tutorial (7)
