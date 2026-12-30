@@ -200,6 +200,11 @@ pub fn draw_ui(f: &mut Frame, app: &mut App) {
     if app.show_about {
         modals::draw_about_modal(f, &app.keys, &theme, f.area());
     }
+    if app.show_collab {
+        if let Some(ref session) = app.collab {
+            modals::draw_collab_modal(f, session, app.following_peer, &theme, f.area());
+        }
+    }
 }
 
 fn draw_buffer_tabs(f: &mut Frame, app: &App, area: Rect) {
@@ -245,6 +250,22 @@ fn draw_buffer_tabs(f: &mut Frame, app: &App, area: Rect) {
             .fg(theme.accent_secondary.ratatui())
             .bg(theme.bg_surface.ratatui()),
     ));
+
+    if let Some(ref session) = app.collab {
+        let (dot, badge_bg, badge_fg) = if session.connected {
+            ("🟢", theme.hole_bg.ratatui(), theme.success.ratatui())
+        } else {
+            ("🔴", theme.error.ratatui(), theme.bg_base.ratatui())
+        };
+        spans.push(Span::styled(" ", Style::default()));
+        spans.push(Span::styled(
+            format!(" {} ({} online) ", dot, session.peers.len() + 1),
+            Style::default()
+                .fg(badge_fg)
+                .bg(badge_bg)
+                .add_modifier(Modifier::BOLD),
+        ));
+     }
 
     f.render_widget(
         Paragraph::new(Line::from(spans)).style(Style::default().bg(theme.bg_base.ratatui())),

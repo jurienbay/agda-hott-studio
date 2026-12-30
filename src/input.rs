@@ -180,6 +180,8 @@ pub async fn handle_mouse_event(
                     if let Ok(opened) = app.buffers.open_or_switch(path) {
                         switch_agda_target(agda, app, opened).await?;
                     }
+                } else if app.collab.is_some() && mouse.column >= x {
+                    app.show_collab = !app.show_collab;
                 }
                 return Ok(());
             }
@@ -283,6 +285,13 @@ pub async fn handle_key_event(
             || app.keys.resolve(&key) == Some(EditorAction::About)
         {
             app.show_about = false;
+        }
+        return Ok(false);
+    }
+
+    if app.show_collab {
+        if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) {
+            app.show_collab = false;
         }
         return Ok(false);
     }

@@ -558,3 +558,78 @@ pub fn draw_about_modal(f: &mut Frame, keys: &KeyBindings, theme: &ThemePalette,
     );
     f.render_widget(modal, modal_area);
 }
+
+pub fn draw_collab_modal(
+    f: &mut Frame,
+    session: &crate::collab::CollabSession,
+    following_peer: Option<u64>,
+    theme: &ThemePalette,
+    full_area: Rect,
+) {
+    let modal_area = centered_rect(full_area, 72, 60, 52, 12);
+
+    let (status_txt, status_col) = if session.connected {
+        ("● Connected (CRDT + Live Ink active)", theme.success.ratatui())
+    } else {
+        ("● Disconnected from relay", theme.error.ratatui())
+    };
+
+    let mut lines = vec![
+        Line::from(vec![
+            Span::styled(" Connection: ", Style::default().fg(theme.warning.ratatui()).add_modifier(Modifier::BOLD)),
+            Span::styled(status_txt, Style::default().fg(status_col).add_modifier(Modifier::BOLD)),
+        ]),
+        Line::from(vec![
+            Span::styled(" Endpoint:   ", Style::default().fg(theme.warning.ratatui()).add_modifier(Modifier::BOLD)),
+            Span::styled(&session.endpoint_label, Style::default().fg(theme.text_primary.ratatui())),
+        ]),
+        Line::from(vec![
+            Span::styled(" Identity:   ", Style::default().fg(theme.warning.ratatui()).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                format!("{} (ID {:04x})", session.peer_name, session.peer_id & 0xFFFF),
+                Style::default().fg(theme.text_primary.ratatui()),
+            ),
+        ]),
+        Line::from(Span::styled("─".repeat(modal_area.width.saturating_sub(2) as usize), Style::default().fg(theme.border.ratatui()))),
+        Line::from(vec![
+            Span::styled(" Invite:     ", Style::default().fg(theme.accent_primary.ratatui()).add_modifier(Modifier::BOLD)),
+            Span::styled(&session.invite_cmd, Style::default().fg(theme.text_primary.ratatui())),
+        ]),
+        Line::from(Span::styled("─".repeat(modal_area.width.saturating_sub(2) as usize), Style::default().fg(theme.border.ratatui()))),
+        Line::from(Span::styled(
+            format!(" Connected Peers ({}):", session.peers.len() + 1),
+            Style::default().fg(theme.warning.ratatui()).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            format!("   • {} (you)", session.peer_name),
+            Style::default().fg(theme.text_primary.ratatui()),
+        )),
+    ];
+
+    for (&pid, peer) in &session.peers {
+        let peer_col = ratatui::style::Color::Rgb(peer.color[0], peer.color[1], peer.color[2]);
+        let goal_info = match peer.active_goal {
+            Some(g) => format!("working in ?{}", g),
+            None => format!("char {}", peer.cursor_char),
+        };
+        let follow_tag = if following_peer == Some(pid) { " [Following]" } else { "" };
+        lines.push(Line::from(vec![
+            Span::styled(
+                format!("   • {} ({:04x}) — {}{}", peer.name, pid & 0xFFFF, goal_info, follow_tag),
+                Style::default().fg(peer_col).add_modifier(Modifier::BOLD),
+            ),
+        ]));
+    }
+
+    f.render_widget(Clear, modal_area);
+    let modal = Paragraph::new(lines)
+        .wrap(Wrap { trim: false })
+        .block(
+            Block::default()
+                .title(" 🌐 Collaborative Blackboard Status (Esc to close) ")
+                .borders(Borders::ALL)
+                .border_style(Style::default().fg(theme.accent_primary.ratatui()))
+                .style(Style::default().bg(theme.bg_base.ratatui())),
+        );
+    f.render_widget(modal, modal_area);
+}

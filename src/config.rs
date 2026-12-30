@@ -61,6 +61,7 @@ define_keybindings! {
     DeleteLine       => delete_line      : "Ctrl+k",
     ToggleComment    => toggle_comment   : "Ctrl+/",
     ToggleSketchpad  => toggle_sketchpad : "Alt+d",
+    ToggleCollab     => toggle_collab    : "Alt+c",
     OpenSwitcher     => open_switcher    : "Ctrl+p",
     CloseBuffer      => close_buffer     : "Ctrl+w",
     PrevBuffer       => prev_buffer      : "Alt+Left",

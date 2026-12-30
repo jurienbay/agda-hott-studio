@@ -764,6 +764,13 @@ impl App {
             EditorAction::NarrateGoal => self.narrate_current(),
             EditorAction::CycleTheme => self.cycle_theme(),
             EditorAction::ToggleSketchpad => self.sketchpad.open = !self.sketchpad.open,
+            EditorAction::ToggleCollab => {
+                if self.collab.is_some() {
+                    self.show_collab = !self.show_collab;
+                } else {
+                    self.status_msg = "Not in a collab session (launch with --room, --host, or --join).".into();
+                }
+            }
             EditorAction::Save => {
                 self.buffers.active_mut().save()?;
                 self.status_msg = "Saved file ✓".into();
