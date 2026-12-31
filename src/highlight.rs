@@ -45,15 +45,15 @@ impl Highlighter {
     }
 
     pub fn on_insert(&mut self, pos: usize, len: usize) {
-        for s in &mut self.spans {
-            s.range.shift_insert(pos, len);
-        }
+        self.spans
+            .iter_mut()
+            .for_each(|s| s.range.shift_insert(pos, len));
     }
 
     pub fn on_remove(&mut self, start: usize, len: usize) {
-        for s in &mut self.spans {
-            s.range.shift_remove(start, len);
-        }
+        self.spans
+            .iter_mut()
+            .for_each(|s| s.range.shift_remove(start, len));
         self.spans.retain(|s| !s.range.is_empty());
     }
 }
