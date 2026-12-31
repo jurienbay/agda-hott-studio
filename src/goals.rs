@@ -58,26 +58,28 @@ impl GoalTracker {
     }
 
     pub fn next_goal_cursor(&self, cursor_char: usize) -> Option<usize> {
-        if self.goals.is_empty() {
-            return None;
-        }
-        let target = self
+        let target = match self
             .goals
             .iter()
-            .find(|g| g.range.start > cursor_char)
-            .unwrap_or(&self.goals[0]);
+            .find(|g| g.range.start > cursor_char) {
+                Some(i) => i,
+                _ => match self.goals.first() {
+                    Some(j) => j,
+                    _ => return None
+                }
+            };
         Some((target.range.start + 2).min(target.range.end))
     }
 
     pub fn on_insert(&mut self, pos: usize, len: usize) {
-        for g in &mut self.goals {
-            g.range.shift_insert(pos, len);
-        }
+        self.goals
+            .iter_mut()
+            .for_each(|g| g.range.shift_insert(pos, len));
     }
 
     pub fn on_remove(&mut self, start: usize, len: usize) {
-        for g in &mut self.goals {
-            g.range.shift_remove(start, len);
-        }
+        self.goals
+            .iter_mut()
+            .for_each(|g| g.range.shift_remove(start, len));
     }
 }
